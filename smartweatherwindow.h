@@ -13,6 +13,7 @@ class Gutilisateur;
 class StationWindow;
 class Technicienne;
 class WeatherWiseTest;
+class AssistantWindow;
 
 class SmartWeatherWindow : public QMainWindow
 {
@@ -32,11 +33,13 @@ private:
     QPushButton *stationsButton;
     QPushButton *techniciensButton;
     QPushButton *usersButton;
+    QPushButton *assistantButton;
     StationWindow *stationWindow;
     Technicienne *technicienneWindow;
     GBureaux *bureauxWindow;
     WeatherWiseTest *equipmentWindow;
     Gutilisateur *usersWindow;
+    AssistantWindow *assistantWindow;
 };
 
 #endif // SMARTWEATHERWINDOW_H

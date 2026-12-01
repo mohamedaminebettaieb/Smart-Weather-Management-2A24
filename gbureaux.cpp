@@ -203,6 +203,10 @@ GBureaux::GBureaux(QWidget *parent)
     m_id(0), m_loc(0), m_date(0), m_statut(0), m_user(0)
 {
     setWindowTitle("Smart Weather Management - Gestion des bureaux");
+    // The action bar has several controls with deliberate minimum widths. Give
+    // the embedded page enough room so QStackedWidget does not squeeze them
+    // into overlapping buttons when the module's own sidebar is hidden.
+    setMinimumWidth(1250);
     setStyleSheet(styleSheet());
     detectCountry();
     loadFromOracle();       // la liste reprend les bureaux déjà enregistrés dans Oracle

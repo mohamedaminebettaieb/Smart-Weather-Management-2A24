@@ -15,6 +15,12 @@
 #include <QLabel>
 #include <QGroupBox>
 #include <QPushButton>
+#include <QHash>
+#include <QPair>
+
+class QNetworkAccessManager;
+class QNetworkReply;
+class QTimer;
 
 /*
  * Classe représentant une station météo
@@ -29,10 +35,11 @@ class Station
     QDate dateInstallation;
     QString type;
     QString etat;
+    int bureauId;
 
 public:
     Station()
-        : id(0), latitude(0.0), longitude(0.0)
+        : id(0), latitude(0.0), longitude(0.0), bureauId(0)
     {
     }
 
@@ -59,6 +66,9 @@ public:
 
     QString getEtat() const { return etat; }
     void setEtat(const QString &value) { etat = value; }
+
+    int getBureauId() const { return bureauId; }
+    void setBureauId(int value) { bureauId = value; }
 
 };
 
@@ -106,6 +116,7 @@ class StationWindow : public QMainWindow
 
     QComboBox *typeCombo;
     QComboBox *etatCombo;
+    QComboBox *comboBoxBureau;
 
     // Recherche / tri
     QLineEdit *searchEdit;
@@ -118,6 +129,15 @@ class StationWindow : public QMainWindow
     StatisticsWidget *statisticsWidget;
 
     QLabel *totalLabel;
+    QLabel *bureauRecommendationLabel;
+    QLabel *geocodingStatusLabel;
+    QNetworkAccessManager *geocodingNetwork;
+    QNetworkReply *geocodingReply;
+    QTimer *geocodingDebounceTimer;
+    quint64 geocodingGeneration;
+    qint64 lastGeocodingRequestMs;
+    QString lastRequestedGeocodingLocation;
+    QHash<QString, QPair<double, double>> geocodingCache;
 
     // Données
     QVector<Station> stations;
@@ -146,6 +166,10 @@ private:
 
     void loadDemoData();
     void loadStationsFromDatabase();
+    void loadBureauxFromDatabase();
+    void recommendBureau();
+    void scheduleGeocoding(const QString &location);
+    void requestGeocoding();
 
     // Méthodes privées : tableau et formulaire
 

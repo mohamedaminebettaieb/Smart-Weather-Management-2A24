@@ -5,6 +5,7 @@
 #include "stationwindow.h"
 #include "technicienne.h"
 #include "weatherwisetest.h"
+#include "assistantwindow.h"
 
 #include <QFrame>
 #include <QHBoxLayout>
@@ -27,11 +28,13 @@ SmartWeatherWindow::SmartWeatherWindow(QWidget *parent)
     stationsButton(nullptr),
     techniciensButton(nullptr),
     usersButton(nullptr),
+    assistantButton(nullptr),
     stationWindow(new StationWindow),
     technicienneWindow(new Technicienne),
     bureauxWindow(new GBureaux),
     equipmentWindow(new WeatherWiseTest),
-    usersWindow(new Gutilisateur)
+    usersWindow(new Gutilisateur),
+    assistantWindow(new AssistantWindow)
 {
     setWindowTitle("SmartWeather");
     resize(1450, 850);
@@ -53,12 +56,14 @@ SmartWeatherWindow::SmartWeatherWindow(QWidget *parent)
     preparePage(bureauxWindow);
     preparePage(equipmentWindow);
     preparePage(usersWindow);
+    preparePage(assistantWindow);
 
     stack->addWidget(stationWindow);
     stack->addWidget(technicienneWindow);
     stack->addWidget(bureauxWindow);
     stack->addWidget(equipmentWindow);
     stack->addWidget(usersWindow);
+    stack->addWidget(assistantWindow);
 
     // Start on the login page and lock every other page
     showPage(usersWindow, usersButton);
@@ -130,6 +135,7 @@ QFrame *SmartWeatherWindow::createSidebar()
     techniciensButton = createNavigationButton("Gestion des techniciens");
     stationsButton = createNavigationButton("Gestion des stations");
     usersButton = createNavigationButton("Gestion des utilisateurs");
+    assistantButton = createNavigationButton("Assistant IA");
 
     layout->addWidget(homeButton);
     layout->addWidget(bureauButton);
@@ -137,6 +143,7 @@ QFrame *SmartWeatherWindow::createSidebar()
     layout->addWidget(techniciensButton);
     layout->addWidget(stationsButton);
     layout->addWidget(usersButton);
+    layout->addWidget(assistantButton);
     layout->addStretch();
 
     connect(bureauButton, &QPushButton::clicked, this,
@@ -153,6 +160,9 @@ QFrame *SmartWeatherWindow::createSidebar()
 
     connect(usersButton, &QPushButton::clicked, this,
             [this]() { showPage(usersWindow, usersButton); });
+
+    connect(assistantButton, &QPushButton::clicked, this,
+            [this]() { showPage(assistantWindow, assistantButton); });
 
     sidebar->setStyleSheet(R"(
         #mainSidebar {
@@ -245,7 +255,8 @@ void SmartWeatherWindow::updateActiveButton(QPushButton *activeButton)
         equipmentButton,
         stationsButton,
         techniciensButton,
-        usersButton
+        usersButton,
+        assistantButton
     };
 
     for (QPushButton *button : buttons)

@@ -15,8 +15,9 @@
 
 #include <QMessageBox>
 #include <QFileDialog>
-#include <QFile>
-#include <QTextStream>
+#include <QPdfWriter>
+#include <QPageLayout>
+#include <QPageSize>
 
 #include <QHeaderView>
 #include <QAbstractItemView>
@@ -29,6 +30,15 @@
 #include <QSqlQuery>
 #include <QSqlError>
 #include <QVariant>
+#include <QNetworkAccessManager>
+#include <QNetworkReply>
+#include <QNetworkRequest>
+#include <QUrl>
+#include <QUrlQuery>
+#include <QJsonArray>
+#include <QJsonDocument>
+#include <QJsonObject>
+#include <QTimer>
 #include <algorithm>
 
 
@@ -226,7 +236,12 @@ void StatisticsWidget::paintEvent(QPaintEvent *event)
 // ============================================================
 
 StationWindow::StationWindow(QWidget *parent)
-    : QMainWindow(parent)
+    : QMainWindow(parent),
+      geocodingNetwork(nullptr),
+      geocodingReply(nullptr),
+      geocodingDebounceTimer(nullptr),
+      geocodingGeneration(0),
+      lastGeocodingRequestMs(0)
 {
     setWindowTitle(
         "SmartWeather - Gestion des stations"
@@ -238,7 +253,15 @@ StationWindow::StationWindow(QWidget *parent)
 
     setupUI();
 
+    geocodingNetwork = new QNetworkAccessManager(this);
+    geocodingDebounceTimer = new QTimer(this);
+    geocodingDebounceTimer->setSingleShot(true);
+    connect(geocodingDebounceTimer, &QTimer::timeout,
+            this, &StationWindow::requestGeocoding);
+
     setupStyle();
+
+    loadBureauxFromDatabase();
 
     loadStationsFromDatabase();
 
@@ -851,6 +874,35 @@ QGroupBox *StationWindow::createStationForm()
         << "Hors service"
         );
 
+    QLabel *bureauLabel = new QLabel("Bureau :");
+    comboBoxBureau = new QComboBox;
+    comboBoxBureau->setObjectName("comboBoxBureau");
+    comboBoxBureau->addItem("Sélectionnez un bureau", QVariant());
+    QPushButton *recommendBureauButton = new QPushButton("Recommander un bureau");
+    bureauRecommendationLabel = new QLabel;
+    bureauRecommendationLabel->setWordWrap(true);
+    bureauRecommendationLabel->setObjectName("bureauRecommendationLabel");
+    bureauRecommendationLabel->setStyleSheet("color: #486581; font-size: 12px;");
+    connect(recommendBureauButton, &QPushButton::clicked,
+            this, &StationWindow::recommendBureau);
+    QLabel *osmAttributionLabel = new QLabel(
+        "Géocodage : <a href=\"https://www.openstreetmap.org/copyright\">© OpenStreetMap contributors</a> / Nominatim");
+    osmAttributionLabel->setOpenExternalLinks(true);
+    osmAttributionLabel->setTextFormat(Qt::RichText);
+    osmAttributionLabel->setStyleSheet("color: #718096; font-size: 10px;");
+    geocodingStatusLabel = new QLabel("Saisissez une localité tunisienne pour rechercher ses coordonnées.");
+    geocodingStatusLabel->setWordWrap(true);
+    geocodingStatusLabel->setStyleSheet("color: #718096; font-size: 11px;");
+
+    connect(localisationEdit, &QLineEdit::textEdited,
+            this, &StationWindow::scheduleGeocoding);
+    connect(localisationEdit, &QLineEdit::editingFinished, this, [this]() {
+        if (localisationEdit->text().trimmed().isEmpty())
+            return;
+        geocodingDebounceTimer->stop();
+        requestGeocoding();
+    });
+
 
     // ========================================================
     // Placement
@@ -958,6 +1010,13 @@ QGroupBox *StationWindow::createStationForm()
         3,
         3
         );
+
+    layout->addWidget(bureauLabel, 4, 0);
+    layout->addWidget(comboBoxBureau, 4, 1, 1, 2);
+    layout->addWidget(recommendBureauButton, 4, 3);
+    layout->addWidget(bureauRecommendationLabel, 5, 1, 1, 3);
+    layout->addWidget(osmAttributionLabel, 6, 1, 1, 3);
+    layout->addWidget(geocodingStatusLabel, 7, 1, 1, 3);
 
 
     layout->setColumnStretch(
@@ -1115,7 +1174,7 @@ QGroupBox *StationWindow::createActionBar()
 
     QPushButton *exportButton =
         new QPushButton(
-            "☷  Exporter"
+            "Exporter en PDF"
             );
 
 
@@ -1646,7 +1705,7 @@ void StationWindow::loadStationsFromDatabase()
     QSqlQuery query(QSqlDatabase::database());
     if (!query.exec(
             "SELECT ID_STATION, NOM_STATION, LOCALISATION_STATION, LATITUDE, LONGITUDE, "
-            "DATE_INSTALLATION_STATION, TYPE_STATION, STATUT_STATION "
+            "DATE_INSTALLATION_STATION, TYPE_STATION, STATUT_STATION, ID_BUREAU "
             "FROM STATIONS ORDER BY ID_STATION"))
     {
         QMessageBox::critical(
@@ -1674,8 +1733,233 @@ void StationWindow::loadStationsFromDatabase()
 
         station.setType(query.value(6).toString());
         station.setEtat(query.value(7).toString());
+        station.setBureauId(query.value(8).toInt());
         stations.append(station);
     }
+}
+
+void StationWindow::loadBureauxFromDatabase()
+{
+    comboBoxBureau->clear();
+    comboBoxBureau->addItem("Sélectionnez un bureau", QVariant());
+
+    QSqlQuery query(QSqlDatabase::database());
+    if (!query.exec("SELECT ID_BUREAU, LOCALISATION_BUREAU FROM BUREAUX ORDER BY ID_BUREAU"))
+    {
+        comboBoxBureau->setEnabled(false);
+        QMessageBox::warning(this, "Bureaux indisponibles",
+                             "Impossible de charger les bureaux. Le champ Bureau est désactivé.\n"
+                                 + query.lastError().text());
+        return;
+    }
+
+    while (query.next())
+        comboBoxBureau->addItem(query.value(1).toString(), query.value(0));
+
+    comboBoxBureau->setEnabled(comboBoxBureau->count() > 1);
+}
+
+void StationWindow::scheduleGeocoding(const QString &location)
+{
+    ++geocodingGeneration;
+    lastRequestedGeocodingLocation.clear();
+    geocodingDebounceTimer->stop();
+
+    if (geocodingReply)
+    {
+        QNetworkReply *oldReply = geocodingReply;
+        geocodingReply = nullptr;
+        oldReply->abort();
+        oldReply->deleteLater();
+    }
+
+    if (location.trimmed().isEmpty())
+    {
+        latitudeEdit->setValue(0.0);
+        longitudeEdit->setValue(0.0);
+        geocodingStatusLabel->setText("Saisissez une localité tunisienne pour rechercher ses coordonnées.");
+        return;
+    }
+
+    // Avoid leaving coordinates for the previous location while a new lookup is pending.
+    latitudeEdit->setValue(0.0);
+    longitudeEdit->setValue(0.0);
+    geocodingStatusLabel->setText("Recherche des coordonnées…");
+    geocodingDebounceTimer->start(1300);
+}
+
+void StationWindow::requestGeocoding()
+{
+    const QString location = localisationEdit->text().trimmed();
+    if (location.isEmpty())
+        return;
+
+    const QString cacheKey = location.toCaseFolded();
+    const quint64 requestGeneration = geocodingGeneration;
+    const auto cached = geocodingCache.constFind(cacheKey);
+    if (cached != geocodingCache.cend())
+    {
+        latitudeEdit->setValue(cached.value().first);
+        longitudeEdit->setValue(cached.value().second);
+        geocodingStatusLabel->setText("Coordonnées récupérées depuis le cache OpenStreetMap.");
+        return;
+    }
+
+    if (lastRequestedGeocodingLocation == cacheKey)
+        return;
+
+    // Public Nominatim allows at most one request per second; keep a small safety margin.
+    const qint64 now = QDateTime::currentMSecsSinceEpoch();
+    const qint64 waitMs = 1100 - (now - lastGeocodingRequestMs);
+    if (lastGeocodingRequestMs > 0 && waitMs > 0)
+    {
+        geocodingDebounceTimer->start(static_cast<int>(waitMs));
+        return;
+    }
+
+    QUrl url("https://nominatim.openstreetmap.org/search");
+    QUrlQuery query;
+    query.addQueryItem("format", "jsonv2");
+    query.addQueryItem("q", location + ", Tunisia");
+    query.addQueryItem("countrycodes", "tn");
+    query.addQueryItem("limit", "1");
+    query.addQueryItem("addressdetails", "0");
+    url.setQuery(query);
+
+    QNetworkRequest request(url);
+    request.setHeader(QNetworkRequest::UserAgentHeader,
+                      "SmartWeather/1.0 (Qt station management application)");
+    request.setRawHeader("Accept-Language", "fr,en;q=0.8");
+    request.setTransferTimeout(10000);
+
+    lastGeocodingRequestMs = now;
+    lastRequestedGeocodingLocation = cacheKey;
+    geocodingReply = geocodingNetwork->get(request);
+    QNetworkReply *reply = geocodingReply;
+    connect(reply, &QNetworkReply::finished, this,
+            [this, reply, location, cacheKey, requestGeneration]() {
+        const QByteArray payload = reply->readAll();
+        const QNetworkReply::NetworkError networkError = reply->error();
+        if (geocodingReply == reply)
+            geocodingReply = nullptr;
+        reply->deleteLater();
+
+        // Discard any response for an older location or a programmatically changed form.
+        if (requestGeneration != geocodingGeneration
+            || localisationEdit->text().trimmed() != location)
+            return;
+
+        if (networkError != QNetworkReply::NoError)
+        {
+            geocodingStatusLabel->setText(
+                "Géolocalisation indisponible. Vous pouvez saisir les coordonnées manuellement.");
+            return;
+        }
+
+        const QJsonDocument document = QJsonDocument::fromJson(payload);
+        const QJsonArray results = document.array();
+        if (results.isEmpty() || !results.first().isObject())
+        {
+            geocodingStatusLabel->setText(
+                QString("Aucune coordonnée trouvée pour « %1 ». Saisie manuelle possible.").arg(location));
+            return;
+        }
+
+        const QJsonObject result = results.first().toObject();
+        bool latitudeOk = false;
+        bool longitudeOk = false;
+        const double latitude = result.value("lat").toString().toDouble(&latitudeOk);
+        const double longitude = result.value("lon").toString().toDouble(&longitudeOk);
+        if (!latitudeOk || !longitudeOk || latitude < -90.0 || latitude > 90.0
+            || longitude < -180.0 || longitude > 180.0)
+        {
+            geocodingStatusLabel->setText(
+                "La réponse de géolocalisation est invalide. Saisie manuelle possible.");
+            return;
+        }
+
+        geocodingCache.insert(cacheKey, qMakePair(latitude, longitude));
+        latitudeEdit->setValue(latitude);
+        longitudeEdit->setValue(longitude);
+        geocodingStatusLabel->setText(
+            QString("Coordonnées trouvées pour « %1 ».").arg(location));
+    });
+}
+
+void StationWindow::recommendBureau()
+{
+    struct BureauCandidate
+    {
+        QVariant id;
+        QString location;
+        qlonglong stationCount;
+    };
+
+    QSqlQuery query(QSqlDatabase::database());
+    const QString sql =
+        "SELECT b.ID_BUREAU, b.LOCALISATION_BUREAU, b.STATUT_BUREAU, COUNT(s.ID_STATION) "
+        "FROM BUREAUX b LEFT JOIN STATIONS s ON s.ID_BUREAU = b.ID_BUREAU "
+        "GROUP BY b.ID_BUREAU, b.LOCALISATION_BUREAU, b.STATUT_BUREAU "
+        "ORDER BY b.ID_BUREAU";
+    if (!query.exec(sql))
+    {
+        QMessageBox::critical(this, "Erreur de base de données",
+                              "Impossible de calculer les recommandations de bureau.\n"
+                                  + query.lastError().text());
+        return;
+    }
+
+    QVector<BureauCandidate> eligible;
+    while (query.next())
+    {
+        // Bureau status rules in Gestion des bureaux define only Actif/Inactif.
+        if (query.value(2).toString() != "Actif")
+            continue;
+
+        BureauCandidate candidate;
+        candidate.id = query.value(0);
+        candidate.location = query.value(1).toString();
+        candidate.stationCount = query.value(3).toLongLong();
+        eligible.append(candidate);
+    }
+
+    if (eligible.isEmpty())
+    {
+        bureauRecommendationLabel->clear();
+        QMessageBox::information(this, "Aucun bureau éligible",
+                                 "Aucun bureau actif n'est disponible pour une recommandation.");
+        return;
+    }
+
+    qlonglong lowestCount = eligible.first().stationCount;
+    for (const BureauCandidate &candidate : eligible)
+        lowestCount = qMin(lowestCount, candidate.stationCount);
+
+    QVector<BureauCandidate> tied;
+    for (const BureauCandidate &candidate : eligible)
+        if (candidate.stationCount == lowestCount)
+            tied.append(candidate);
+
+    // Deterministic tie-break: the lowest ID_BUREAU is recommended.
+    const BureauCandidate recommendation = tied.first();
+    const int comboIndex = comboBoxBureau->findData(recommendation.id);
+    if (comboIndex < 0)
+    {
+        QMessageBox::warning(this, "Bureau indisponible",
+                             "Le bureau recommandé n'est pas présent dans la liste. Rechargez le module.");
+        return;
+    }
+
+    comboBoxBureau->setCurrentIndex(comboIndex);
+    QString explanation = "Ce bureau possède le nombre de stations associées le plus faible.";
+    if (tied.size() > 1)
+        explanation += QString(" Égalité entre %1 bureaux actifs : le bureau avec l'ID le plus faible est sélectionné.")
+                           .arg(tied.size());
+    bureauRecommendationLabel->setText(
+        QString("Recommandation : %1 — %2 station(s) associée(s). %3")
+            .arg(recommendation.location)
+            .arg(recommendation.stationCount)
+            .arg(explanation));
 }
 
 void StationWindow::loadDemoData()
@@ -2054,19 +2338,19 @@ void StationWindow::addStation()
     station.setType(typeCombo->currentText());
 
     station.setEtat(etatCombo->currentText());
-
-    QSqlQuery bureauQuery(QSqlDatabase::database());
-    if (!bureauQuery.exec("SELECT MIN(ID_BUREAU) FROM BUREAUX")
-        || !bureauQuery.next() || bureauQuery.value(0).isNull())
+    if (comboBoxBureau->currentIndex() <= 0 || !comboBoxBureau->currentData().isValid())
     {
-        QMessageBox::critical(
+        QMessageBox::warning(
             this,
             "Bureau requis",
-            "Créez d'abord un bureau. Chaque station doit être rattachée à un bureau dans la base."
+            comboBoxBureau->count() <= 1
+                ? "Aucun bureau disponible. Créez un bureau avant d'ajouter une station."
+                : "Veuillez sélectionner un bureau pour la station."
             );
         return;
     }
-    const QVariant bureauId = bureauQuery.value(0);
+    const QVariant bureauId = comboBoxBureau->currentData();
+    station.setBureauId(bureauId.toInt());
 
     QSqlQuery query(QSqlDatabase::database());
     if (!query.prepare(
@@ -2163,12 +2447,21 @@ void StationWindow::modifyStation()
     updatedStation.setDateInstallation(dateInstallationEdit->date());
     updatedStation.setType(typeCombo->currentText());
     updatedStation.setEtat(etatCombo->currentText());
+    if (comboBoxBureau->currentIndex() <= 0 || !comboBoxBureau->currentData().isValid())
+    {
+        QMessageBox::warning(this, "Bureau requis",
+                             comboBoxBureau->count() <= 1
+                                 ? "Aucun bureau disponible. Créez un bureau avant de modifier une station."
+                                 : "Veuillez sélectionner un bureau pour la station.");
+        return;
+    }
+    updatedStation.setBureauId(comboBoxBureau->currentData().toInt());
 
     QSqlQuery query(QSqlDatabase::database());
     if (!query.prepare(
         "UPDATE STATIONS SET NOM_STATION = ?, LOCALISATION_STATION = ?, LATITUDE = ?, "
         "LONGITUDE = ?, DATE_INSTALLATION_STATION = ?, TYPE_STATION = ?, "
-        "STATUT_STATION = ? WHERE ID_STATION = ?"
+        "STATUT_STATION = ?, ID_BUREAU = ? WHERE ID_STATION = ?"
         ))
     {
         QMessageBox::critical(
@@ -2186,6 +2479,7 @@ void StationWindow::modifyStation()
     query.addBindValue(updatedStation.getDateInstallation());
     query.addBindValue(updatedStation.getType());
     query.addBindValue(updatedStation.getEtat());
+    query.addBindValue(updatedStation.getBureauId());
     query.addBindValue(id);
 
     if (!query.exec())
@@ -2228,6 +2522,7 @@ void StationWindow::modifyStation()
             stations[i].setType(typeCombo->currentText());
 
             stations[i].setEtat(etatCombo->currentText());
+            stations[i].setBureauId(updatedStation.getBureauId());
 
             break;
         }
@@ -2485,6 +2780,8 @@ void StationWindow::clearForm()
         0
         );
 
+    comboBoxBureau->setCurrentIndex(0);
+
 
     table->clearSelection();
 }
@@ -2575,86 +2872,179 @@ void StationWindow::fillFormFromSelectedRow()
         table->item(row, 7)
             ->text()
         );
+
+    const int selectedStationId = table->item(row, 0)->text().toInt();
+    int bureauId = 0;
+    for (const Station &station : stations)
+    {
+        if (station.getId() == selectedStationId)
+        {
+            bureauId = station.getBureauId();
+            break;
+        }
+    }
+    int bureauIndex = comboBoxBureau->findData(bureauId);
+    comboBoxBureau->setCurrentIndex(bureauIndex >= 0 ? bureauIndex : 0);
 }
 
 
 // ============================================================
-// EXPORT CSV
+// EXPORT PDF
 // ============================================================
 
 void StationWindow::exportStations()
 {
-    QString fileName =
-        QFileDialog::getSaveFileName(
-            this,
-            "Exporter les stations",
-            "stations.csv",
-            "Fichier CSV (*.csv)"
-            );
-
+    QString fileName = QFileDialog::getSaveFileName(
+        this,
+        "Exporter les stations en PDF",
+        "stations.pdf",
+        "Fichier PDF (*.pdf)");
 
     if (fileName.isEmpty())
         return;
 
+    if (!fileName.endsWith(".pdf", Qt::CaseInsensitive))
+        fileName += ".pdf";
 
-    QFile file(fileName);
+    QPdfWriter writer(fileName);
+    writer.setPageSize(QPageSize(QPageSize::A4));
+    writer.setPageOrientation(QPageLayout::Landscape);
+    writer.setResolution(120);
+    writer.setTitle("Liste des stations SmartWeather");
+    writer.setCreator("SmartWeather");
+    writer.setPageMargins(QMarginsF(12, 12, 12, 14), QPageLayout::Millimeter);
 
-
-    if (!file.open(QIODevice::WriteOnly |
-                   QIODevice::Text))
+    QPainter painter;
+    if (!painter.begin(&writer))
     {
-        QMessageBox::warning(
-            this,
-            "SmartWeather",
-            "Impossible de créer le fichier."
-            );
-
+        QMessageBox::warning(this, "SmartWeather", "Impossible de créer le fichier PDF.");
         return;
     }
 
-
-    QTextStream stream(
-        &file
-        );
-
-
-    // Header CSV
-    stream
-        << "ID;"
-        << "Nom;"
-        << "Localisation;"
-        << "Latitude;"
-        << "Longitude;"
-        << "Date installation;"
-        << "Type;"
-        << "Statut\n";
-
-
-    for (const Station &station : stations)
+    const QRect page = writer.pageLayout().paintRectPixels(writer.resolution());
+    const int left = page.left();
+    const int contentWidth = page.width();
+    const int titleHeight = 58;
+    const int headerHeight = 34;
+    const int footerHeight = 24;
+    const QStringList headers = {
+        "ID", "Nom", "Localisation", "Latitude", "Longitude",
+        "Date d'installation", "Type", "Statut"
+    };
+    const QVector<int> columnWeights = {5, 15, 15, 10, 10, 17, 12, 16};
+    QVector<int> columnWidths;
+    int assignedWidth = 0;
+    for (int weight : columnWeights)
     {
-        stream
-            << station.getId() << ";"
-            << station.getNom() << ";"
-            << station.getLocalisation() << ";"
-            << station.getLatitude() << ";"
-            << station.getLongitude() << ";"
-            << station.getDateInstallation()
-                   .toString("dd/MM/yyyy")
-            << ";"
-            << station.getType() << ";"
-            << station.getEtat()
-            << "\n";
+        const int width = contentWidth * weight / 100;
+        columnWidths.append(width);
+        assignedWidth += width;
+    }
+    columnWidths.last() += contentWidth - assignedWidth;
+
+    const auto drawPageHeading = [&]() {
+        painter.setPen(QColor("#17324D"));
+        QFont titleFont("Arial", 17, QFont::Bold);
+        painter.setFont(titleFont);
+        painter.drawText(QRect(left, page.top(), contentWidth, 28),
+                         Qt::AlignLeft | Qt::AlignVCenter,
+                         "Rapport des stations météorologiques");
+
+        painter.setPen(QColor("#61758A"));
+        QFont subtitleFont("Arial", 9);
+        painter.setFont(subtitleFont);
+        painter.drawText(QRect(left, page.top() + 30, contentWidth, 20),
+                         Qt::AlignLeft | Qt::AlignVCenter,
+                         QString("%1 station(s)  •  Généré le %2")
+                             .arg(stations.size())
+                             .arg(QDate::currentDate().toString("dd/MM/yyyy")));
+
+        painter.setFont(QFont("Arial", 9, QFont::DemiBold));
+        int x = left;
+        const int y = page.top() + titleHeight;
+        for (int column = 0; column < headers.size(); ++column)
+        {
+            const QRect cell(x, y, columnWidths[column], headerHeight);
+            painter.fillRect(cell, QColor("#244C6A"));
+            painter.setPen(Qt::white);
+            painter.drawText(cell.adjusted(7, 0, -7, 0),
+                             Qt::AlignLeft | Qt::AlignVCenter | Qt::TextWordWrap,
+                             headers[column]);
+            painter.setPen(QColor("#D7E1E8"));
+            painter.drawRect(cell);
+            x += columnWidths[column];
+        }
+    };
+
+    int y = page.top() + titleHeight + headerHeight;
+    int pageNumber = 1;
+    drawPageHeading();
+    painter.setFont(QFont("Arial", 9));
+
+    for (int row = 0; row < stations.size(); ++row)
+    {
+        const Station &station = stations[row];
+        const QStringList values = {
+            QString::number(station.getId()),
+            station.getNom(),
+            station.getLocalisation(),
+            QString::number(station.getLatitude(), 'f', 4),
+            QString::number(station.getLongitude(), 'f', 4),
+            station.getDateInstallation().toString("dd/MM/yyyy"),
+            station.getType(),
+            station.getEtat()
+        };
+
+        int rowHeight = 30;
+        for (int column = 0; column < values.size(); ++column)
+        {
+            const QRect textRect = painter.fontMetrics().boundingRect(
+                QRect(0, 0, columnWidths[column] - 14, 10000),
+                Qt::AlignLeft | Qt::AlignVCenter | Qt::TextWordWrap,
+                values[column]);
+            rowHeight = qMax(rowHeight, textRect.height() + 12);
+        }
+
+        if (y + rowHeight > page.bottom() - footerHeight)
+        {
+            painter.setPen(QColor("#61758A"));
+            painter.setFont(QFont("Arial", 8));
+            painter.drawText(QRect(left, page.bottom() - footerHeight,
+                                   contentWidth, footerHeight),
+                             Qt::AlignRight | Qt::AlignVCenter,
+                             QString("Page %1").arg(pageNumber));
+            writer.newPage();
+            ++pageNumber;
+            drawPageHeading();
+            painter.setFont(QFont("Arial", 9));
+            y = page.top() + titleHeight + headerHeight;
+        }
+
+        int x = left;
+        for (int column = 0; column < values.size(); ++column)
+        {
+            const QRect cell(x, y, columnWidths[column], rowHeight);
+            painter.fillRect(cell, row % 2 == 0 ? QColor("#F2F6F9") : Qt::white);
+            painter.setPen(QColor("#D5DEE5"));
+            painter.drawRect(cell);
+            painter.setPen(QColor("#263746"));
+            painter.drawText(cell.adjusted(7, 5, -7, -5),
+                             Qt::AlignLeft | Qt::AlignVCenter | Qt::TextWordWrap,
+                             values[column]);
+            x += columnWidths[column];
+        }
+        y += rowHeight;
     }
 
+    painter.setPen(QColor("#61758A"));
+    painter.setFont(QFont("Arial", 8));
+    painter.drawText(QRect(left, page.bottom() - footerHeight, contentWidth, footerHeight),
+                     Qt::AlignRight | Qt::AlignVCenter,
+                     QString("Page %1").arg(pageNumber));
+    painter.end();
 
-    file.close();
-
-
-    QMessageBox::information(
-        this,
-        "SmartWeather",
-        "Les stations ont été exportées avec succès."
-        );
+    QMessageBox::information(this, "Export PDF",
+                             "Les stations ont été exportées avec succès :\n" + fileName);
 }
 
 

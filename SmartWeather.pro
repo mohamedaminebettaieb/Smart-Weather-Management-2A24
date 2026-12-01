@@ -1,5 +1,5 @@
 
-QT += widgets printsupport sql
+QT += widgets printsupport sql network
 
 CONFIG += c++17
 TEMPLATE = app
@@ -18,6 +18,9 @@ SOURCES += \
     equipement.cpp \
     technicien.cpp \
     utilisateur.cpp \
+    ollamaclient.cpp \
+    oraclereadrepository.cpp \
+    assistantwindow.cpp \
     qrcodegen.cpp
 
 HEADERS += \
@@ -32,4 +35,7 @@ HEADERS += \
     equipement.h \
     technicien.h \
     utilisateur.h \
+    ollamaclient.h \
+    oraclereadrepository.h \
+    assistantwindow.h \
     qrcodegen.hpp
