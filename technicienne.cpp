@@ -24,6 +24,7 @@
 #include <QRegularExpressionValidator>
 
 #include "technicien.h"
+#include "maintenancedialog.h"
 
 #include <QDate>
 #include <QTime>
@@ -622,9 +623,15 @@ QGroupBox *Technicienne::setupTable()
 
     QLabel *instruction = new QLabel(
         "Sélectionnez une ligne pour modifier les informations");
-    instruction->setAlignment(Qt::AlignRight);
     instruction->setStyleSheet("color: #7B8CA5; font-size: 11px;");
-    layout->addWidget(instruction);
+    QPushButton *maintenanceButton = new QPushButton(QString::fromUtf8("🔧  Équipements en maintenance"));
+    maintenanceButton->setObjectName("primaryButton");
+    QHBoxLayout *tableHeading = new QHBoxLayout;
+    tableHeading->addWidget(instruction, 1);
+    tableHeading->addWidget(maintenanceButton);
+    layout->addLayout(tableHeading);
+    connect(maintenanceButton, &QPushButton::clicked,
+            this, &Technicienne::ouvrirMaintenance);
 
     table = new QTableWidget;
     table->setColumnCount(NB_COLONNES);
@@ -1435,6 +1442,38 @@ void Technicienne::exporterPDF()
 
     QMessageBox::information(this, "Export PDF",
                              "Le fichier PDF a été créé avec succès :\n" + chemin);
+}
+
+void Technicienne::ouvrirMaintenance()
+{
+    const QModelIndexList selectedRows = table->selectionModel()->selectedRows();
+    if (selectedRows.isEmpty())
+    {
+        QMessageBox::warning(this, QString::fromUtf8("Équipements en maintenance"),
+                             QString::fromUtf8("Sélectionnez d'abord un technicien dans le tableau."));
+        return;
+    }
+
+    const int row = selectedRows.first().row();
+    const QTableWidgetItem *idItem = table->item(row, COL_ID);
+    if (!idItem)
+        return;
+
+    bool ok = false;
+    const int technicianId = idItem->text().toInt(&ok);
+    if (!ok || technicianId <= 0 || !Technicien::existe(technicianId))
+    {
+        QMessageBox::warning(this, QString::fromUtf8("Équipements en maintenance"),
+                             QString::fromUtf8("Le technicien sélectionné n'existe pas dans Oracle."));
+        return;
+    }
+
+    const QString fullName = (texteCellule(table, row, COL_PRENOM) + " "
+                               + texteCellule(table, row, COL_NOM)).trimmed();
+    MaintenanceDialog dialog(technicianId, fullName, this);
+    connect(&dialog, &MaintenanceDialog::equipementsModifies,
+            this, &Technicienne::equipementsModifies);
+    dialog.exec();
 }
 
 

@@ -40,6 +40,9 @@
 #include <QJsonObject>
 #include <QTimer>
 #include <algorithm>
+#include <cmath>
+#include <functional>
+#include <memory>
 
 
 // ============================================================
@@ -1893,6 +1896,7 @@ void StationWindow::recommendBureau()
         QVariant id;
         QString location;
         qlonglong stationCount;
+        double distanceKm = -1.0;
     };
 
     QSqlQuery query(QSqlDatabase::database());
@@ -1931,35 +1935,157 @@ void StationWindow::recommendBureau()
         return;
     }
 
-    qlonglong lowestCount = eligible.first().stationCount;
-    for (const BureauCandidate &candidate : eligible)
-        lowestCount = qMin(lowestCount, candidate.stationCount);
-
-    QVector<BureauCandidate> tied;
-    for (const BureauCandidate &candidate : eligible)
-        if (candidate.stationCount == lowestCount)
-            tied.append(candidate);
-
-    // Deterministic tie-break: the lowest ID_BUREAU is recommended.
-    const BureauCandidate recommendation = tied.first();
-    const int comboIndex = comboBoxBureau->findData(recommendation.id);
-    if (comboIndex < 0)
+    const double stationLatitude = latitudeEdit->value();
+    const double stationLongitude = longitudeEdit->value();
+    if (stationLatitude == 0.0 && stationLongitude == 0.0)
     {
-        QMessageBox::warning(this, "Bureau indisponible",
-                             "Le bureau recommandé n'est pas présent dans la liste. Rechargez le module.");
+        QMessageBox::information(this, "Coordonnées de station requises",
+                                 "Géolocalisez la station ou saisissez ses coordonnées avant de demander une recommandation.");
         return;
     }
 
-    comboBoxBureau->setCurrentIndex(comboIndex);
-    QString explanation = "Ce bureau possède le nombre de stations associées le plus faible.";
-    if (tied.size() > 1)
-        explanation += QString(" Égalité entre %1 bureaux actifs : le bureau avec l'ID le plus faible est sélectionné.")
-                           .arg(tied.size());
-    bureauRecommendationLabel->setText(
-        QString("Recommandation : %1 — %2 station(s) associée(s). %3")
-            .arg(recommendation.location)
-            .arg(recommendation.stationCount)
-            .arg(explanation));
+    bureauRecommendationLabel->setText("Géolocalisation temporaire des bureaux…");
+    struct RecommendationRun {
+        QVector<BureauCandidate> candidates;
+        int next = 0;
+        double stationLatitude = 0.0;
+        double stationLongitude = 0.0;
+        qint64 lastRequestMs = 0;
+        bool geocodingFailed = false;
+    };
+    const auto run = std::make_shared<RecommendationRun>();
+    run->candidates = eligible;
+    run->stationLatitude = stationLatitude;
+    run->stationLongitude = stationLongitude;
+    const auto geocodeNext = std::make_shared<std::function<void()>>();
+    *geocodeNext = [this, run, geocodeNext]() {
+        if (run->next >= run->candidates.size())
+        {
+            *geocodeNext = std::function<void()>();
+            QVector<const BureauCandidate *> geocoded;
+            for (const BureauCandidate &candidate : run->candidates)
+                if (candidate.distanceKm >= 0.0)
+                    geocoded.append(&candidate);
+            if (run->geocodingFailed || geocoded.size() != run->candidates.size())
+            {
+                bureauRecommendationLabel->clear();
+                QMessageBox::warning(this, "Géolocalisation indisponible",
+                                     "Impossible de géolocaliser tous les bureaux actifs. Vérifiez leurs localisations et réessayez.");
+                return;
+            }
+
+            double closestKm = geocoded.first()->distanceKm;
+            for (const BureauCandidate *candidate : geocoded)
+                closestKm = qMin(closestKm, candidate->distanceKm);
+            constexpr double practicalTieKm = 0.001; // one metre
+            const BureauCandidate *recommendation = nullptr;
+            int tieCount = 0;
+            for (const BureauCandidate *candidate : geocoded)
+            {
+                if (candidate->distanceKm > closestKm + practicalTieKm)
+                    continue;
+                ++tieCount;
+                if (!recommendation || candidate->stationCount < recommendation->stationCount
+                    || (candidate->stationCount == recommendation->stationCount
+                        && candidate->id.toLongLong() < recommendation->id.toLongLong()))
+                    recommendation = candidate;
+            }
+
+            const int comboIndex = comboBoxBureau->findData(recommendation->id);
+            if (comboIndex < 0)
+            {
+                QMessageBox::warning(this, "Bureau indisponible",
+                                     "Le bureau recommandé n'est pas présent dans la liste. Rechargez le module.");
+                return;
+            }
+            comboBoxBureau->setCurrentIndex(comboIndex);
+            QString explanation = QString("Bureau actif le plus proche (%1 km) ; %2 station(s) associée(s).")
+                                      .arg(recommendation->distanceKm, 0, 'f', 2)
+                                      .arg(recommendation->stationCount);
+            if (tieCount > 1)
+                explanation += " Distance pratiquement égale : le moins chargé est choisi, puis l'ID le plus faible.";
+            bureauRecommendationLabel->setText(QString("Recommandation : %1 — %2")
+                                                   .arg(recommendation->location, explanation));
+            return;
+        }
+
+        const int index = run->next++;
+        const QString location = run->candidates.at(index).location.trimmed();
+        if (location.isEmpty())
+        {
+            run->geocodingFailed = true;
+            QTimer::singleShot(0, this, *geocodeNext);
+            return;
+        }
+        const QString cacheKey = location.toCaseFolded();
+        const auto calculateDistance = [run, index](double bureauLatitude, double bureauLongitude) {
+            const double radians = 3.14159265358979323846 / 180.0;
+            const double lat1 = run->stationLatitude * radians;
+            const double lat2 = bureauLatitude * radians;
+            const double deltaLat = (bureauLatitude - run->stationLatitude) * radians;
+            const double deltaLon = (bureauLongitude - run->stationLongitude) * radians;
+            const double a = std::sin(deltaLat / 2.0) * std::sin(deltaLat / 2.0)
+                + std::cos(lat1) * std::cos(lat2)
+                      * std::sin(deltaLon / 2.0) * std::sin(deltaLon / 2.0);
+            const double boundedA = qBound(0.0, a, 1.0);
+            run->candidates[index].distanceKm = 6371.0 * 2.0
+                * std::atan2(std::sqrt(boundedA), std::sqrt(1.0 - boundedA));
+        };
+        const auto cached = geocodingCache.constFind(cacheKey);
+        if (cached != geocodingCache.cend())
+        {
+            calculateDistance(cached.value().first, cached.value().second);
+            QTimer::singleShot(0, this, *geocodeNext);
+            return;
+        }
+
+        const qint64 now = QDateTime::currentMSecsSinceEpoch();
+        const int waitMs = run->lastRequestMs > 0
+            ? qMax(0, static_cast<int>(1100 - (now - run->lastRequestMs))) : 0;
+        QTimer::singleShot(waitMs, this, [this, run, index, location, cacheKey, calculateDistance, geocodeNext]() {
+            QUrl url("https://nominatim.openstreetmap.org/search");
+            QUrlQuery query;
+            query.addQueryItem("format", "jsonv2");
+            query.addQueryItem("q", location + ", Tunisia");
+            query.addQueryItem("countrycodes", "tn");
+            query.addQueryItem("limit", "1");
+            query.addQueryItem("addressdetails", "0");
+            url.setQuery(query);
+            QNetworkRequest request(url);
+            request.setHeader(QNetworkRequest::UserAgentHeader,
+                              "SmartWeather/1.0 (Qt station management application)");
+            request.setRawHeader("Accept-Language", "fr,en;q=0.8");
+            request.setTransferTimeout(10000);
+            run->lastRequestMs = QDateTime::currentMSecsSinceEpoch();
+            QNetworkReply *reply = geocodingNetwork->get(request);
+            connect(reply, &QNetworkReply::finished, this,
+                    [this, reply, run, index, cacheKey, calculateDistance, geocodeNext]() {
+                const QByteArray payload = reply->readAll();
+                const bool success = reply->error() == QNetworkReply::NoError;
+                reply->deleteLater();
+                if (success)
+                {
+                    const QJsonArray results = QJsonDocument::fromJson(payload).array();
+                    if (!results.isEmpty() && results.first().isObject())
+                    {
+                        const QJsonObject result = results.first().toObject();
+                        bool latOk = false, lonOk = false;
+                        const double lat = result.value("lat").toString().toDouble(&latOk);
+                        const double lon = result.value("lon").toString().toDouble(&lonOk);
+                        if (latOk && lonOk && lat >= -90.0 && lat <= 90.0 && lon >= -180.0 && lon <= 180.0)
+                        {
+                            geocodingCache.insert(cacheKey, qMakePair(lat, lon));
+                            calculateDistance(lat, lon);
+                        }
+                    }
+                }
+                if (run->candidates[index].distanceKm < 0.0)
+                    run->geocodingFailed = true;
+                QTimer::singleShot(0, this, *geocodeNext);
+            });
+        });
+    };
+    (*geocodeNext)();
 }
 
 void StationWindow::loadDemoData()

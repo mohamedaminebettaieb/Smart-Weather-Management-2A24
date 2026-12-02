@@ -35,6 +35,29 @@ struct Bureau {
     QString utilisateur;      // "Administrateur" ou "Technicien"
 };
 
+struct Recommandation {
+    QString region;
+    int nbActifs = 0;
+    int nbInactifs = 0;
+    int nbNecessaires = 1;
+    int idInactif = 0;
+    QString procheVille;
+    int procheId = 0;
+    double distanceKm = -1;
+    double surfaceKm2 = 0;
+    int risqueMeteo = 0;
+    QString meteo;
+    int score = 0;
+    int priorite = 0; // 0: couverte, 1: faible, 2: moyenne, 3: haute
+    QString action;
+};
+
+struct InfoRegion {
+    double surfaceKm2 = 0;
+    int risqueMeteo = 0;
+    QString meteo;
+};
+
 /* ------------------------------------------------------------------ */
 /*  Données géographiques d'un pays                                   */
 /* ------------------------------------------------------------------ */
@@ -43,6 +66,7 @@ struct CountryGeo {
     QVector<QPointF> contour;       // contour simplifié (latitude, longitude)
     QStringList villes;             // villes proposées (ordre d'affichage)
     QHash<QString, QPointF> coord;  // ville -> (latitude, longitude)
+    QHash<QString, InfoRegion> infos;
 
     void addVille(const QString &n, double lat, double lon)
     {
@@ -139,6 +163,7 @@ public:
 
     void setCountry(const CountryGeo &g) { m_geo = g; update(); }
     void setBureaux(const QVector<Bureau> &b) { m_bureaux = b; update(); }
+    void setRecommandations(const QVector<Recommandation> &r) { m_recos = r; update(); }
 
 protected:
     void paintEvent(QPaintEvent *) Q_DECL_OVERRIDE
@@ -195,6 +220,26 @@ protected:
             p.drawText(pos + QPointF(10, 4), b.localisation);
         }
 
+        // Les recommandations moyennes et hautes sont repérées sur la carte.
+        for (const Recommandation &r : m_recos) {
+            if (r.priorite < 2 || !m_geo.coord.contains(r.region))
+                continue;
+            const QPointF ll = m_geo.coord.value(r.region);
+            const QPointF pos = proj(ll.x(), ll.y());
+            if (r.idInactif > 0 || r.nbActifs > 0) {
+                p.setPen(QPen(QColor("#E18A25"), 3));
+                p.setBrush(Qt::NoBrush);
+                p.drawEllipse(pos, 11, 11);
+            } else {
+                const qreal radius = r.priorite == 3 ? 8 : 6;
+                p.setPen(QPen(Qt::white, 2));
+                p.setBrush(QColor("#E18A25"));
+                p.drawEllipse(pos, radius, radius);
+                p.setPen(QColor("#334155"));
+                p.drawText(pos + QPointF(10, 4), r.region);
+            }
+        }
+
         // Nom du pays
         QFont fn = font();
         fn.setPointSize(14);
@@ -204,7 +249,7 @@ protected:
         p.drawText(QPointF(12, height() - 10), m_geo.nom.toUpper());
 
         // Légende
-        QRectF leg(width() - 118, 8, 110, 46);
+        QRectF leg(width() - 138, 8, 130, 64);
         p.setPen(QPen(QColor("#d5dbe5")));
         p.setBrush(Qt::white);
         p.drawRoundedRect(leg, 6, 6);
@@ -213,17 +258,21 @@ protected:
         p.drawEllipse(QPointF(leg.left() + 14, leg.top() + 15), 5, 5);
         p.setBrush(QColor("#e5474f"));
         p.drawEllipse(QPointF(leg.left() + 14, leg.top() + 33), 5, 5);
+        p.setBrush(QColor("#E18A25"));
+        p.drawEllipse(QPointF(leg.left() + 14, leg.top() + 51), 5, 5);
         QFont fl = font();
         fl.setPointSize(8);
         p.setFont(fl);
         p.setPen(QColor("#334155"));
         p.drawText(QPointF(leg.left() + 26, leg.top() + 19), "Bureau actif");
         p.drawText(QPointF(leg.left() + 26, leg.top() + 37), "Bureau inactif");
+        p.drawText(QPointF(leg.left() + 26, leg.top() + 55), "Recommandation");
     }
 
 private:
     CountryGeo m_geo;
     QVector<Bureau> m_bureaux;
+    QVector<Recommandation> m_recos;
 };
 
 /* ------------------------------------------------------------------ */
@@ -246,6 +295,7 @@ private slots:
     void onRowSelected();    // ligne sélectionnée -> remplit le formulaire
     void updateClock();      // date et heure de l'en-tête
     void exportPdf();
+    void onRecommander();
 
 private:
     // Construction de l'interface
@@ -267,6 +317,7 @@ private:
     void editById(int id);     // crayon : charge le bureau dans le formulaire
     void deleteById(int id);   // poubelle : supprime le bureau
     int nextId() const;
+    QVector<Recommandation> calculerRecommandations() const;
 
     QVector<Bureau> m_bureaux;
     int m_editId;                // ID du bureau sélectionné (0 = aucun)

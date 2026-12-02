@@ -156,6 +156,10 @@ public:
 
     explicit WeatherWiseTest(QWidget *parent = 0);
 
+public slots:
+    // Reload Oracle equipment after a maintenance assignment/status change.
+    void reloadFromOracle();
+
 private slots:
 
     // CRUD

@@ -21,7 +21,9 @@ SOURCES += \
     ollamaclient.cpp \
     oraclereadrepository.cpp \
     assistantwindow.cpp \
-    qrcodegen.cpp
+    qrcodegen.cpp \
+    maintenance.cpp \
+    maintenancedialog.cpp
 
 HEADERS += \
     gbureaux.h \
@@ -38,4 +40,6 @@ HEADERS += \
     ollamaclient.h \
     oraclereadrepository.h \
     assistantwindow.h \
-    qrcodegen.hpp
+    qrcodegen.hpp \
+    maintenance.h \
+    maintenancedialog.h

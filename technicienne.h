@@ -48,6 +48,8 @@ public:
 signals:
     // Émis lorsque l'utilisateur clique sur "Gestion des stations"
     void stationsRequested();
+    // Émis lorsque l'affectation ou le statut d'un équipement a changé.
+    void equipementsModifies();
 
 private:
 
@@ -146,6 +148,7 @@ private:
     void rechercherTechnicien();
     void trierTechnicien();
     void exporterPDF();
+    void ouvrirMaintenance();
 
     void selectionnerTechnicien(int row, int column);
 

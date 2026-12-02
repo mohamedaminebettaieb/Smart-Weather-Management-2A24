@@ -65,6 +65,9 @@ SmartWeatherWindow::SmartWeatherWindow(QWidget *parent)
     stack->addWidget(usersWindow);
     stack->addWidget(assistantWindow);
 
+    connect(technicienneWindow, &Technicienne::equipementsModifies,
+            equipmentWindow, &WeatherWiseTest::reloadFromOracle);
+
     // Start on the login page and lock every other page
     showPage(usersWindow, usersButton);
 

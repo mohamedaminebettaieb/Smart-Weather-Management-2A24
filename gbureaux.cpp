@@ -2,14 +2,18 @@
 #include "bureau.h"
 
 #include <QAbstractItemModel>
+#include <QAbstractItemView>
 #include <QButtonGroup>
+#include <QBrush>
 #include <QComboBox>
+#include <QDialog>
 #include <QDateTime>
 #include <QDateEdit>
 #include <QDebug>
 #include <QSqlError>
 #include <QSqlQuery>
 #include <QFileDialog>
+#include <QFont>
 #include <QFrame>
 #include <QGridLayout>
 #include <QHBoxLayout>
@@ -50,13 +54,42 @@ static const double TN_OUT[][2] = {
     {33.90, 7.50}, {34.50, 8.30}, {35.90, 8.30}, {36.90, 8.40}
 };
 static const CityRow TN_CITIES[] = {
-    {"Tunis", 36.80, 10.18}, {"Sfax", 34.74, 10.76}, {"Sousse", 35.83, 10.64},
+    {"Tunis", 36.80, 10.18}, {"Ariana", 36.86, 10.19}, {"Ben Arous", 36.75, 10.22},
+    {"Manouba", 36.81, 10.10}, {"Sfax", 34.74, 10.76}, {"Sousse", 35.83, 10.64},
     {"Kairouan", 35.68, 10.10}, {"Gabès", 33.88, 10.10}, {"Tozeur", 33.92, 8.13},
     {"Kasserine", 35.17, 8.83}, {"Bizerte", 37.27, 9.87}, {"Gafsa", 34.43, 8.78},
     {"Médenine", 33.35, 10.50}, {"Tataouine", 32.93, 10.45}, {"Nabeul", 36.45, 10.74},
     {"Monastir", 35.78, 10.83}, {"Mahdia", 35.50, 11.06}, {"Béja", 36.73, 9.18},
     {"Jendouba", 36.50, 8.78}, {"Le Kef", 36.17, 8.71}, {"Siliana", 36.08, 9.37},
     {"Zaghouan", 36.40, 10.14}, {"Sidi Bouzid", 35.04, 9.49}, {"Kébili", 33.70, 8.97}
+};
+
+struct InfoRow { const char *n; double surface; int risque; const char *meteo; };
+static const InfoRow TN_INFOS[] = {
+    {"Tunis", 346, 2, "Orages, inondations urbaines"},
+    {"Ariana", 482, 2, "Orages, inondations urbaines"},
+    {"Ben Arous", 761, 2, "Orages, inondations urbaines"},
+    {"Manouba", 1137, 2, "Orages, inondations"},
+    {"Sfax", 7545, 2, "Canicule, sécheresse"},
+    {"Sousse", 2669, 1, "Climat doux, orages ponctuels"},
+    {"Kairouan", 6712, 2, "Crues soudaines, canicule"},
+    {"Gabès", 7175, 2, "Canicule, sirocco"},
+    {"Tozeur", 4719, 3, "Canicule, vent de sable"},
+    {"Kasserine", 8066, 3, "Neige, froid, crues soudaines"},
+    {"Bizerte", 3750, 3, "Tempêtes, fortes pluies"},
+    {"Gafsa", 8990, 3, "Canicule, sécheresse, vent de sable"},
+    {"Médenine", 8588, 2, "Sécheresse, sirocco"},
+    {"Tataouine", 38889, 3, "Canicule, sécheresse, vent de sable"},
+    {"Nabeul", 2788, 3, "Inondations, tempêtes côtières"},
+    {"Monastir", 1019, 1, "Climat doux, orages ponctuels"},
+    {"Mahdia", 2966, 1, "Climat doux, orages ponctuels"},
+    {"Béja", 3558, 3, "Fortes pluies, inondations, froid"},
+    {"Jendouba", 3102, 3, "Fortes pluies, inondations, neige"},
+    {"Le Kef", 4965, 3, "Neige, froid, grêle"},
+    {"Siliana", 4631, 3, "Neige, froid, orages"},
+    {"Zaghouan", 2820, 2, "Orages, grêle"},
+    {"Sidi Bouzid", 7405, 2, "Sécheresse, crues soudaines"},
+    {"Kébili", 22084, 3, "Canicule, vent de sable"}
 };
 
 static const double DZ_OUT[][2] = {
@@ -130,12 +163,63 @@ static void fillGeo(CountryGeo &g, const char *nom, const double (*out)[2], int 
         g.addVille(QString::fromUtf8(c[i].n), c[i].lat, c[i].lon);
 }
 
+static void fillInfos(CountryGeo &g, const InfoRow *rows, int count)
+{
+    for (int i = 0; i < count; ++i) {
+        InfoRegion info;
+        info.surfaceKm2 = rows[i].surface;
+        info.risqueMeteo = rows[i].risque;
+        info.meteo = QString::fromUtf8(rows[i].meteo);
+        g.infos.insert(QString::fromUtf8(rows[i].n), info);
+    }
+}
+
+// ZIP reference scoring assumptions: distance 50%, surface 25%, weather 25%.
+static const double kWeightDistance = 0.50;
+static const double kWeightSurface = 0.25;
+static const double kWeightWeather = 0.25;
+static const double kDistanceMaxKm = 200.0;
+static const double kSurfaceMaxKm2 = 10000.0;
+static const double kSurfacePerOfficeKm2 = 15000.0;
+static const int kHighPriorityScore = 70;
+static const int kMediumPriorityScore = 50;
+
+static double distanceKm(const QPointF &a, const QPointF &b)
+{
+    const double earthRadiusKm = 6371.0;
+    const double dLat = qDegreesToRadians(b.x() - a.x());
+    const double dLon = qDegreesToRadians(b.y() - a.y());
+    const double h = qSin(dLat / 2) * qSin(dLat / 2)
+                     + qCos(qDegreesToRadians(a.x())) * qCos(qDegreesToRadians(b.x()))
+                           * qSin(dLon / 2) * qSin(dLon / 2);
+    return 2.0 * earthRadiusKm * qAsin(qSqrt(h));
+}
+
+static QString openOfficeText(int count, bool additional)
+{
+    if (additional)
+        return count == 1 ? QString::fromUtf8("ouvrir 1 bureau supplémentaire")
+                          : QString::fromUtf8("ouvrir %1 bureaux supplémentaires").arg(count);
+    return count == 1 ? QString::fromUtf8("ouvrir 1 nouveau bureau")
+                      : QString::fromUtf8("ouvrir %1 nouveaux bureaux").arg(count);
+}
+
+static bool higherPriority(const Recommandation &a, const Recommandation &b)
+{
+    if (a.priorite != b.priorite)
+        return a.priorite > b.priorite;
+    if (a.score != b.score)
+        return a.score > b.score;
+    return a.region.localeAwareCompare(b.region) < 0;
+}
+
 // Retourne false si le pays n'est pas disponible
 static bool buildGeo(QLocale::Territory t, CountryGeo &g)
 {
     switch (t) {
     case QLocale::Tunisia:
         fillGeo(g, "Tunisie", TN_OUT, COUNT(TN_OUT), TN_CITIES, COUNT(TN_CITIES));
+        fillInfos(g, TN_INFOS, COUNT(TN_INFOS));
         return true;
     case QLocale::Algeria:
         fillGeo(g, "Algérie", DZ_OUT, COUNT(DZ_OUT), DZ_CITIES, COUNT(DZ_CITIES));
@@ -676,10 +760,16 @@ QWidget *GBureaux::buildMapCard()
     QFrame *card = makeCard();
     QVBoxLayout *v = new QVBoxLayout(card);
     v->setContentsMargins(14, 12, 14, 14);
+    QHBoxLayout *heading = new QHBoxLayout;
     QLabel *mt = makeCardTitle(QString::fromUtf8("📍  Localisation géographique – ")
                                + m_geo.nom + m_geoNote);
     mt->setWordWrap(true);
-    v->addWidget(mt);
+    heading->addWidget(mt, 1);
+    QPushButton *recommendButton = new QPushButton(QString::fromUtf8("💡  Recommander"));
+    recommendButton->setToolTip(QString::fromUtf8("Classer les régions selon leur besoin en bureaux"));
+    connect(recommendButton, &QPushButton::clicked, this, &GBureaux::onRecommander);
+    heading->addWidget(recommendButton);
+    v->addLayout(heading);
     m_map = new MapWidget;
     m_map->setCountry(m_geo);
     v->addWidget(m_map, 1);
@@ -892,6 +982,269 @@ void GBureaux::exportPdf()
     doc.print(&writer);
 
     QMessageBox::information(this, "Export", QString::fromUtf8("PDF exporté avec succès :\n") + path);
+}
+
+QVector<Recommandation> GBureaux::calculerRecommandations() const
+{
+    QVector<Recommandation> results;
+
+    for (const QString &region : m_geo.villes) {
+        Recommandation recommendation;
+        recommendation.region = region;
+
+        const InfoRegion info = m_geo.infos.value(region);
+        recommendation.surfaceKm2 = info.surfaceKm2;
+        recommendation.risqueMeteo = info.risqueMeteo;
+        recommendation.meteo = info.meteo;
+        recommendation.nbNecessaires = recommendation.surfaceKm2 > 0
+            ? qMax(1, qCeil(recommendation.surfaceKm2 / kSurfacePerOfficeKm2)) : 1;
+
+        int activeOfficeId = 0;
+        for (const Bureau &office : m_bureaux) {
+            if (office.localisation != region)
+                continue;
+            if (office.actif) {
+                ++recommendation.nbActifs;
+                if (activeOfficeId == 0)
+                    activeOfficeId = office.id;
+            } else {
+                ++recommendation.nbInactifs;
+                if (recommendation.idInactif == 0)
+                    recommendation.idInactif = office.id;
+            }
+        }
+
+        const int missing = recommendation.nbNecessaires - recommendation.nbActifs;
+        if (missing <= 0) {
+            recommendation.distanceKm = 0;
+            recommendation.action = QString::fromUtf8("Région couverte");
+            results.append(recommendation);
+            continue;
+        }
+
+        double normalizedDistance = 1.0;
+        if (recommendation.nbActifs > 0) {
+            recommendation.procheVille = region;
+            recommendation.procheId = activeOfficeId;
+            recommendation.distanceKm = 0;
+            normalizedDistance = double(missing) / recommendation.nbNecessaires;
+        } else {
+            const QPointF regionPoint = m_geo.coord.value(region);
+            for (const Bureau &office : m_bureaux) {
+                if (!office.actif || !m_geo.coord.contains(office.localisation))
+                    continue;
+                const double distance = distanceKm(regionPoint, m_geo.coord.value(office.localisation));
+                if (recommendation.distanceKm < 0 || distance < recommendation.distanceKm) {
+                    recommendation.distanceKm = distance;
+                    recommendation.procheVille = office.localisation;
+                    recommendation.procheId = office.id;
+                }
+            }
+            if (recommendation.distanceKm >= 0)
+                normalizedDistance = qMin(recommendation.distanceKm / kDistanceMaxKm, 1.0);
+        }
+
+        const double normalizedSurface = recommendation.surfaceKm2 > 0
+            ? qMin(recommendation.surfaceKm2 / kSurfaceMaxKm2, 1.0) : 0.5;
+        const double normalizedWeather = recommendation.risqueMeteo > 0
+            ? recommendation.risqueMeteo / 3.0 : 0.5;
+        recommendation.score = qRound(100.0 * (
+            kWeightDistance * normalizedDistance
+            + kWeightSurface * normalizedSurface
+            + kWeightWeather * normalizedWeather));
+
+        if (recommendation.score >= kHighPriorityScore)
+            recommendation.priorite = 3;
+        else if (recommendation.score >= kMediumPriorityScore)
+            recommendation.priorite = 2;
+        else
+            recommendation.priorite = 1;
+
+        const int reactivate = qMin(missing, recommendation.nbInactifs);
+        const int open = missing - reactivate;
+        QStringList actions;
+        if (reactivate == 1)
+            actions << QString::fromUtf8("réactiver le bureau %1").arg(recommendation.idInactif);
+        else if (reactivate > 1)
+            actions << QString::fromUtf8("réactiver %1 bureaux inactifs").arg(reactivate);
+        if (open > 0)
+            actions << openOfficeText(open, recommendation.nbActifs > 0);
+        recommendation.action = actions.join(" + ");
+        if (!recommendation.action.isEmpty())
+            recommendation.action[0] = recommendation.action.at(0).toUpper();
+
+        if (recommendation.priorite == 1) {
+            recommendation.action += recommendation.nbActifs == 0 && recommendation.procheId
+                ? QString::fromUtf8(" (non urgent : bureau de %1 à %2 km)")
+                      .arg(recommendation.procheVille).arg(qRound(recommendation.distanceKm))
+                : QString::fromUtf8(" (non urgent)");
+        }
+        results.append(recommendation);
+    }
+
+    std::sort(results.begin(), results.end(), higherPriority);
+    return results;
+}
+
+void GBureaux::onRecommander()
+{
+    const QVector<Recommandation> recommendations = calculerRecommandations();
+    int counts[4] = {0, 0, 0, 0}; // couvertes, faible, moyenne, haute
+    for (const Recommandation &recommendation : recommendations)
+        ++counts[recommendation.priorite];
+
+    QDialog dialog(this);
+    dialog.setObjectName("content");
+    dialog.setWindowTitle(QString::fromUtf8("Recommandation de nouveaux bureaux"));
+    dialog.resize(1450, 720);
+
+    QVBoxLayout *layout = new QVBoxLayout(&dialog);
+    layout->setContentsMargins(16, 16, 16, 16);
+    layout->setSpacing(12);
+
+    QFrame *infoCard = makeCard();
+    QVBoxLayout *infoLayout = new QVBoxLayout(infoCard);
+    infoLayout->setContentsMargins(16, 12, 16, 12);
+    infoLayout->setSpacing(6);
+    infoLayout->addWidget(makeCardTitle(QString::fromUtf8("💡  Recommandation de nouveaux bureaux")));
+    QLabel *explanation = new QLabel(QString::fromUtf8(
+        "Bureaux nécessaires : 1 bureau pour %7 km² (au moins 1). Une région est couverte "
+        "quand tous ses bureaux nécessaires sont actifs.<br>Score sur 100 = %1 % éloignement "
+        "(distance au bureau actif le plus proche, ou part des bureaux manquants si la région "
+        "en a déjà) + %2 % surface + %3 % risque météo. Priorité haute : score ≥ %4 ; "
+        "moyenne : de %5 à %6 ; faible : moins de %5.")
+        .arg(qRound(kWeightDistance * 100)).arg(qRound(kWeightSurface * 100))
+        .arg(qRound(kWeightWeather * 100)).arg(kHighPriorityScore)
+        .arg(kMediumPriorityScore).arg(kHighPriorityScore - 1)
+        .arg(QLocale(QLocale::French).toString(qRound(kSurfacePerOfficeKm2))));
+    explanation->setObjectName("hint");
+    explanation->setTextFormat(Qt::RichText);
+    explanation->setWordWrap(true);
+    infoLayout->addWidget(explanation);
+    QLabel *summary = new QLabel(QString::fromUtf8(
+        "<b style='color:#e5474f'>%1 priorité haute</b> &nbsp;•&nbsp; "
+        "<b style='color:#E18A25'>%2 priorité moyenne</b> &nbsp;•&nbsp; "
+        "<b style='color:#16a068'>%3 priorité faible</b> &nbsp;•&nbsp; %4 région(s) couverte(s)")
+        .arg(counts[3]).arg(counts[2]).arg(counts[1]).arg(counts[0]));
+    infoLayout->addWidget(summary);
+    layout->addWidget(infoCard);
+
+    QHBoxLayout *body = new QHBoxLayout;
+    body->setSpacing(12);
+    QFrame *tableCard = makeCard();
+    QVBoxLayout *tableLayout = new QVBoxLayout(tableCard);
+    tableLayout->setContentsMargins(16, 14, 16, 14);
+    tableLayout->addWidget(makeCardTitle(QString::fromUtf8("▤  Régions classées par priorité")));
+
+    QTableWidget *table = new QTableWidget(recommendations.size(), 8);
+    table->setHorizontalHeaderLabels({
+        QString::fromUtf8("Région"), QString::fromUtf8("Bureaux actifs / nécessaires"),
+        QString::fromUtf8("Bureau actif le plus proche"), "Surface", "Météo", "Score",
+        QString::fromUtf8("Priorité"), QString::fromUtf8("Recommandation")});
+    table->verticalHeader()->setVisible(false);
+    table->verticalHeader()->setDefaultSectionSize(34);
+    table->setSelectionBehavior(QAbstractItemView::SelectRows);
+    table->setSelectionMode(QAbstractItemView::SingleSelection);
+    table->setEditTriggers(QAbstractItemView::NoEditTriggers);
+    table->setFocusPolicy(Qt::NoFocus);
+
+    static const char *priorityText[] = {"—", "Faible", "Moyenne", "Haute"};
+    static const char *priorityColor[] = {"#7b8aa3", "#16a068", "#E18A25", "#e5474f"};
+    static const char *weatherText[] = {"—", "Faible", "Moyen", "Élevé"};
+    const QLocale french(QLocale::French);
+
+    for (int row = 0; row < recommendations.size(); ++row) {
+        const Recommandation &recommendation = recommendations.at(row);
+        const bool covered = recommendation.priorite == 0;
+        table->setItem(row, 0, new QTableWidgetItem(recommendation.region));
+
+        QString coverage = QString("%1 / %2").arg(recommendation.nbActifs).arg(recommendation.nbNecessaires);
+        if (recommendation.nbInactifs > 0)
+            coverage += QString::fromUtf8("  (+%1 inactif%2)")
+                .arg(recommendation.nbInactifs).arg(recommendation.nbInactifs > 1 ? "s" : "");
+        QTableWidgetItem *coverageItem = new QTableWidgetItem(coverage);
+        coverageItem->setTextAlignment(Qt::AlignCenter);
+        table->setItem(row, 1, coverageItem);
+
+        QString nearest = QString::fromUtf8("—");
+        if (!covered) {
+            if (recommendation.nbActifs > 0)
+                nearest = QString::fromUtf8("Dans la région (bureau %1)").arg(recommendation.procheId);
+            else if (recommendation.procheId)
+                nearest = QString::fromUtf8("%1 (bureau %2) – %3 km")
+                    .arg(recommendation.procheVille).arg(recommendation.procheId)
+                    .arg(qRound(recommendation.distanceKm));
+            else
+                nearest = QString::fromUtf8("Aucun bureau actif");
+        }
+        table->setItem(row, 2, new QTableWidgetItem(nearest));
+
+        QTableWidgetItem *surface = new QTableWidgetItem(
+            recommendation.surfaceKm2 > 0
+                ? french.toString(qRound(recommendation.surfaceKm2)) + QString::fromUtf8(" km²")
+                : QString::fromUtf8("—"));
+        surface->setTextAlignment(Qt::AlignRight | Qt::AlignVCenter);
+        table->setItem(row, 3, surface);
+
+        const int weatherRisk = qBound(0, recommendation.risqueMeteo, 3);
+        QTableWidgetItem *weather = new QTableWidgetItem(
+            weatherRisk ? QString::fromUtf8("%1 – %2")
+                .arg(QString::fromUtf8(weatherText[weatherRisk]), recommendation.meteo)
+                : QString::fromUtf8("—"));
+        weather->setForeground(QBrush(QColor(priorityColor[weatherRisk])));
+        table->setItem(row, 4, weather);
+
+        QTableWidgetItem *score = new QTableWidgetItem(covered ? QString::fromUtf8("—")
+                                                               : QString::number(recommendation.score));
+        QFont scoreFont = score->font();
+        scoreFont.setBold(true);
+        score->setFont(scoreFont);
+        score->setTextAlignment(Qt::AlignCenter);
+        table->setItem(row, 5, score);
+
+        QTableWidgetItem *priority = new QTableWidgetItem(QString::fromUtf8(priorityText[recommendation.priorite]));
+        priority->setForeground(QBrush(QColor(priorityColor[recommendation.priorite])));
+        QFont priorityFont = priority->font();
+        priorityFont.setBold(true);
+        priority->setFont(priorityFont);
+        priority->setTextAlignment(Qt::AlignCenter);
+        table->setItem(row, 6, priority);
+
+        QTableWidgetItem *action = new QTableWidgetItem(recommendation.action);
+        if (recommendation.priorite >= 2) {
+            QFont actionFont = action->font();
+            actionFont.setBold(true);
+            action->setFont(actionFont);
+        }
+        table->setItem(row, 7, action);
+    }
+    table->horizontalHeader()->setSectionResizeMode(QHeaderView::ResizeToContents);
+    table->horizontalHeader()->setSectionResizeMode(7, QHeaderView::Stretch);
+    tableLayout->addWidget(table, 1);
+    body->addWidget(tableCard, 3);
+
+    QFrame *mapCard = makeCard();
+    QVBoxLayout *mapLayout = new QVBoxLayout(mapCard);
+    mapLayout->setContentsMargins(14, 12, 14, 14);
+    mapLayout->addWidget(makeCardTitle(QString::fromUtf8("📍  Régions recommandées – ") + m_geo.nom));
+    MapWidget *recommendationMap = new MapWidget;
+    recommendationMap->setMinimumSize(320, 380);
+    recommendationMap->setCountry(m_geo);
+    recommendationMap->setBureaux(m_bureaux);
+    recommendationMap->setRecommandations(recommendations);
+    mapLayout->addWidget(recommendationMap, 1);
+    body->addWidget(mapCard, 1);
+    layout->addLayout(body, 1);
+
+    QHBoxLayout *bottom = new QHBoxLayout;
+    bottom->addStretch();
+    QPushButton *closeButton = new QPushButton("Fermer");
+    closeButton->setObjectName("primary");
+    connect(closeButton, &QPushButton::clicked, &dialog, &QDialog::accept);
+    bottom->addWidget(closeButton);
+    layout->addLayout(bottom);
+
+    dialog.exec();
 }
 
 /* ------------------------------------------------------------------ */

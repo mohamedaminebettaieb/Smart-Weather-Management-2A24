@@ -318,6 +318,51 @@ WeatherWiseTest::WeatherWiseTest(QWidget *parent)
     updateClock();
 }
 
+void WeatherWiseTest::reloadFromOracle()
+{
+    EquipementDAO dao;
+    QSqlQueryModel *model = dao.afficher();
+    if (!model || model->lastError().isValid())
+    {
+        const QString error = model ? model->lastError().text() : dao.derniereErreur();
+        QMessageBox::warning(this, "Erreur Oracle",
+                             QString::fromUtf8("Impossible d'actualiser les équipements :\n") + error);
+        delete model;
+        return;
+    }
+
+    QVector<Equipement> refreshed;
+    refreshed.reserve(model->rowCount());
+    for (int row = 0; row < model->rowCount(); ++row)
+    {
+        Equipement equipment;
+        equipment.setId(model->data(model->index(row, 0)).toString());
+        equipment.setNom(model->data(model->index(row, 1)).toString());
+        equipment.setLocalisation(model->data(model->index(row, 2)).toString());
+        equipment.setStatut(model->data(model->index(row, 3)).toString());
+        equipment.setDateInstallation(convertirDate(model->data(model->index(row, 4))));
+        equipment.setType(model->data(model->index(row, 5)).toString());
+        equipment.setIdStation(model->data(model->index(row, 6)).toString());
+        refreshed.append(equipment);
+    }
+    delete model;
+
+    m_equipements = refreshed;
+    for (const Equipement &equipment : m_equipements) {
+        if (equipment.getId() == m_editId) {
+            m_statut->setCurrentText(equipment.getStatut());
+            break;
+        }
+    }
+
+    // Refresh statistics and clear stale prediction results, then restore the active view.
+    refreshTable();
+    if (!m_search->text().trimmed().isEmpty())
+        onSearch();
+    else if (m_sort->currentIndex() >= 0)
+        onSort();
+}
+
 // ==========================================
 // DONNEES EXEMPLES
 // ==========================================

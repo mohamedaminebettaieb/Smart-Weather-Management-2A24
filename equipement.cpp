@@ -10,18 +10,6 @@
 #include "connection.h"
 
 
-// ID station vide -> NULL en base, sinon nombre entier
-static QVariant valeurStation(const QString &idStation)
-{
-    const QString s = idStation.trimmed();
-
-    if (s.isEmpty())
-        return QVariant(QMetaType::fromType<int>());   // NULL
-
-    return QVariant(s.toInt());
-}
-
-
 // ==========================================
 // CLASSE EQUIPEMENT
 // ==========================================
@@ -174,9 +162,9 @@ bool EquipementDAO::ajouter(const QString &id,
     query.prepare(
         "INSERT INTO EQUIPEMENTS "
         "(ID_EQUIPEMENT, NOM_EQUIPEMENT, LOCALISATION_EQUIPEMENT, "
-        "STATUT_EQUIPEMENT, DATE_INSTALLATION_EQUIPEMENT, TYPE_EQUIPEMENT, ID_STATION) "
+        "STATUT_EQUIPEMENT, DATE_INSTALLATION_EQUIPEMENT, TYPE_EQUIPEMENT) "
         "VALUES (:id, :nom, :localisation, :statut, "
-        "TO_DATE(:dateInstallation, 'YYYY-MM-DD'), :type, :idStation)"
+        "TO_DATE(:dateInstallation, 'YYYY-MM-DD'), :type)"
         );
 
     query.bindValue(":id", id);
@@ -185,7 +173,6 @@ bool EquipementDAO::ajouter(const QString &id,
     query.bindValue(":statut", statut);
     query.bindValue(":dateInstallation", dateInstallation.toString("yyyy-MM-dd"));
     query.bindValue(":type", type);
-    query.bindValue(":idStation", valeurStation(idStation));
 
     if (!query.exec())
     {
@@ -255,14 +242,8 @@ QString EquipementDAO::verifierStation(const QString &idStation) const
 
     if (s.isEmpty())
         return QString();
-
-    bool ok = false;
-    const int valeur = s.toInt(&ok);
-
-    if (!ok || valeur < 1)
-        return QString::fromUtf8("La station choisie n'est pas valide.");
-
-    return QString();
+    return QString::fromUtf8(
+        "Impossible d'associer une station : la table EQUIPEMENTS ne contient pas de colonne ID_STATION.");
 }
 
 
@@ -270,7 +251,7 @@ QString EquipementDAO::verifierStation(const QString &idStation) const
 // AFFICHER LES EQUIPEMENTS
 // Colonnes :
 // 0 ID, 1 Nom, 2 Localisation, 3 Statut,
-// 4 Date, 5 Type, 6 ID Station
+// 4 Date, 5 Type
 // ==========================================
 
 QSqlQueryModel *EquipementDAO::afficher()
@@ -279,7 +260,7 @@ QSqlQueryModel *EquipementDAO::afficher()
 
     model->setQuery(
         "SELECT ID_EQUIPEMENT, NOM_EQUIPEMENT, LOCALISATION_EQUIPEMENT, "
-        "STATUT_EQUIPEMENT, DATE_INSTALLATION_EQUIPEMENT, TYPE_EQUIPEMENT, ID_STATION "
+        "STATUT_EQUIPEMENT, DATE_INSTALLATION_EQUIPEMENT, TYPE_EQUIPEMENT "
         "FROM EQUIPEMENTS"
         );
 
@@ -295,7 +276,6 @@ QSqlQueryModel *EquipementDAO::afficher()
     model->setHeaderData(3, Qt::Horizontal, "Statut");
     model->setHeaderData(4, Qt::Horizontal, "Date d'installation");
     model->setHeaderData(5, Qt::Horizontal, "Type");
-    model->setHeaderData(6, Qt::Horizontal, "ID Station");
 
     return model;
 }
@@ -329,8 +309,7 @@ bool EquipementDAO::modifier(const QString &id,
         "LOCALISATION_EQUIPEMENT = :localisation, "
         "STATUT_EQUIPEMENT = :statut, "
         "DATE_INSTALLATION_EQUIPEMENT = TO_DATE(:dateInstallation, 'YYYY-MM-DD'), "
-        "TYPE_EQUIPEMENT = :type, "
-        "ID_STATION = :idStation "
+        "TYPE_EQUIPEMENT = :type "
         "WHERE ID_EQUIPEMENT = :id"
         );
 
@@ -340,7 +319,6 @@ bool EquipementDAO::modifier(const QString &id,
     query.bindValue(":statut", statut);
     query.bindValue(":dateInstallation", dateInstallation.toString("yyyy-MM-dd"));
     query.bindValue(":type", type);
-    query.bindValue(":idStation", valeurStation(idStation));
 
     if (!query.exec())
     {
@@ -416,7 +394,7 @@ QSqlQueryModel *EquipementDAO::rechercher(const QString &texte)
     query.prepare(
         "SELECT ID_EQUIPEMENT, NOM_EQUIPEMENT, "
         "LOCALISATION_EQUIPEMENT, STATUT_EQUIPEMENT, "
-        "DATE_INSTALLATION_EQUIPEMENT, TYPE_EQUIPEMENT, ID_STATION "
+        "DATE_INSTALLATION_EQUIPEMENT, TYPE_EQUIPEMENT "
         "FROM EQUIPEMENTS "
         "WHERE TO_CHAR(ID_EQUIPEMENT) LIKE :id "
         "OR UPPER(NOM_EQUIPEMENT) LIKE UPPER(:nom) "
@@ -469,7 +447,7 @@ QSqlQueryModel *EquipementDAO::trier(const QString &champTri)
     QString sql =
         "SELECT ID_EQUIPEMENT, NOM_EQUIPEMENT, "
         "LOCALISATION_EQUIPEMENT, STATUT_EQUIPEMENT, "
-        "DATE_INSTALLATION_EQUIPEMENT, TYPE_EQUIPEMENT, ID_STATION "
+        "DATE_INSTALLATION_EQUIPEMENT, TYPE_EQUIPEMENT "
         "FROM EQUIPEMENTS ORDER BY " + colonneTri + " ASC";
 
     QSqlQueryModel *model = new QSqlQueryModel();
