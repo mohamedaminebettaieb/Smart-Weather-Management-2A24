@@ -1,4 +1,3 @@
-
 #include "equipement.h"
 
 #include <QSqlQuery>

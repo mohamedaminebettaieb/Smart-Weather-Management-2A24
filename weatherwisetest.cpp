@@ -38,7 +38,7 @@
 #include <QList>
 #include <QWidget>
 #include <QPainter>
-
+#include <QSqlQuery>
 #include <exception>
 
 // ==========================================
@@ -671,11 +671,13 @@ QWidget *WeatherWiseTest::buildFormCard()
     }
 
     delete stationsModel;
-
     m_date = new QDateEdit(QDate::currentDate());
 
     m_date->setCalendarPopup(true);
     m_date->setDisplayFormat("dd/MM/yyyy");
+
+    // Empêcher la sélection d'une date future
+    m_date->setMaximumDate(QDate::currentDate());
 
     m_statut = new QComboBox;
 
@@ -934,7 +936,6 @@ QWidget *WeatherWiseTest::buildMaintenanceCard()
     QLabel *description = new QLabel(
         QString::fromUtf8(
             "Sélectionnez un équipement dans la liste "
-            "puis calculez sa prochaine date de maintenance."
             )
         );
 
@@ -1076,8 +1077,10 @@ QWidget *WeatherWiseTest::buildQrCard()
     return card;
 }
 
+
 // ==========================================
 // CALCULER LA PREDICTION DE MAINTENANCE
+// DONNEES RECUPEREES DEPUIS ORACLE
 // ==========================================
 
 void WeatherWiseTest::onCalculateMaintenance()
@@ -1096,31 +1099,60 @@ void WeatherWiseTest::onCalculateMaintenance()
         return;
     }
 
-    int index = -1;
+    // ==========================================
+    // REQUETE ORACLE : RECUPERER L'EQUIPEMENT
+    // ==========================================
 
-    for (int i = 0; i < m_equipements.size(); ++i)
-    {
-        if (m_equipements.at(i).getId() == m_editId)
-        {
-            index = i;
-            break;
-        }
-    }
+    QSqlQuery query;
 
-    if (index == -1)
+    query.prepare(
+        "SELECT ID_EQUIPEMENT, "
+        "NOM_EQUIPEMENT, "
+        "TYPE_EQUIPEMENT, "
+        "DATE_INSTALLATION_EQUIPEMENT, "
+        "STATUT_EQUIPEMENT "
+        "FROM EQUIPEMENTS "
+        "WHERE ID_EQUIPEMENT = :id"
+        );
+
+    query.bindValue(":id", m_editId);
+
+    if (!query.exec())
     {
-        QMessageBox::warning(
+        QMessageBox::critical(
             this,
-            "Erreur",
-            "Équipement introuvable."
+            "Erreur Oracle",
+            QString::fromUtf8(
+                "Impossible de récupérer les informations "
+                "de l'équipement depuis Oracle :\n"
+                ) + query.lastError().text()
             );
 
         return;
     }
 
-    const Equipement &e = m_equipements.at(index);
+    if (!query.next())
+    {
+        QMessageBox::warning(
+            this,
+            "Équipement introuvable",
+            "Aucun équipement correspondant à cet identifiant dans Oracle."
+            );
 
-    QDate dateInstallation = e.getDateInstallation();
+        return;
+    }
+
+    // ==========================================
+    // RECUPERATION DES DONNEES ORACLE
+    // ==========================================
+
+    const QString id = query.value(0).toString();
+    const QString nom = query.value(1).toString();
+    const QString type = query.value(2).toString();
+
+    QDate dateInstallation = convertirDate(query.value(3));
+
+    const QString statut = query.value(4).toString();
 
     if (!dateInstallation.isValid())
     {
@@ -1128,14 +1160,19 @@ void WeatherWiseTest::onCalculateMaintenance()
             this,
             "Date invalide",
             QString::fromUtf8(
-                "La date d'installation de cet équipement est invalide."
+                "La date d'installation récupérée depuis Oracle "
+                "est invalide."
                 )
             );
 
         return;
     }
 
-    int intervalle = intervalMaintenanceMois(e.getType());
+    // ==========================================
+    // CALCUL DE LA DATE DE MAINTENANCE
+    // ==========================================
+
+    int intervalle = intervalMaintenanceMois(type);
 
     QDate datePrevue = dateInstallation.addMonths(intervalle);
 
@@ -1148,7 +1185,7 @@ void WeatherWiseTest::onCalculateMaintenance()
 
     if (datePrevue < aujourdHui)
     {
-        if (e.getStatut().trimmed().compare(
+        if (statut.trimmed().compare(
                 "En maintenance",
                 Qt::CaseInsensitive) == 0)
         {
@@ -1164,7 +1201,7 @@ void WeatherWiseTest::onCalculateMaintenance()
             couleur = QColor("#e5474f");
         }
     }
-    else if (e.getStatut().trimmed().compare(
+    else if (statut.trimmed().compare(
                  "En maintenance",
                  Qt::CaseInsensitive) == 0)
     {
@@ -1188,21 +1225,25 @@ void WeatherWiseTest::onCalculateMaintenance()
         couleur = QColor("#16a068");
     }
 
+    // ==========================================
+    // AFFICHAGE DE LA PREDICTION
+    // ==========================================
+
     m_maintenanceTable->setRowCount(1);
 
     m_maintenanceTable->setItem(
         0, 0,
-        new QTableWidgetItem(e.getId())
+        new QTableWidgetItem(id)
         );
 
     m_maintenanceTable->setItem(
         0, 1,
-        new QTableWidgetItem(e.getNom())
+        new QTableWidgetItem(nom)
         );
 
     m_maintenanceTable->setItem(
         0, 2,
-        new QTableWidgetItem(e.getType())
+        new QTableWidgetItem(type)
         );
 
     m_maintenanceTable->setItem(
@@ -1223,6 +1264,7 @@ void WeatherWiseTest::onCalculateMaintenance()
         new QTableWidgetItem(statutPrediction);
 
     etatItem->setForeground(QBrush(couleur));
+
     etatItem->setFont(
         QFont("Arial", 9, QFont::Bold)
         );
@@ -1235,11 +1277,12 @@ void WeatherWiseTest::onCalculateMaintenance()
     m_maintenanceCount->setText(
         QString::fromUtf8(
             "Prédiction pour : %1"
-            ).arg(e.getNom())
+            ).arg(nom)
         );
 
     m_maintenanceTable->resizeRowsToContents();
 }
+
 
 // ==========================================
 // GENERER AUTOMATIQUEMENT LE CODE QR
@@ -1268,37 +1311,121 @@ void WeatherWiseTest::onGenerateQrCode()
         return;
     }
 
-    int index = -1;
-
-    for (int i = 0; i < m_equipements.size(); ++i)
-    {
-        if (m_equipements.at(i).getId() == m_editId)
-        {
-            index = i;
-            break;
-        }
-    }
-
-    if (index == -1)
-        return;
-
-    const Equipement &e = m_equipements.at(index);
-
     try
     {
-        // Le QR contient toutes les informations de l'équipement
-        QString informations =
-            "INFORMATIONS DE L'EQUIPEMENT\n\n"
-            "ID : " + e.getId() + "\n" +
-            "Nom : " + e.getNom() + "\n" +
-            "Localisation : " + e.getLocalisation() + "\n" +
-            "Statut : " + e.getStatut() + "\n" +
-            "Date d'installation : " +
-            e.getDateInstallation().toString("dd/MM/yyyy") + "\n" +
-            "Type : " + e.getType() + "\n" +
-            "ID Station : " + e.getIdStation();
+        // Récupérer les informations depuis Oracle
+        QSqlQuery query;
 
-        QByteArray qrText = informations.toUtf8();
+        query.prepare(
+            "SELECT ID_EQUIPEMENT, NOM_EQUIPEMENT, "
+            "LOCALISATION_EQUIPEMENT, STATUT_EQUIPEMENT, "
+            "DATE_INSTALLATION_EQUIPEMENT, TYPE_EQUIPEMENT "
+            "FROM EQUIPEMENTS "
+            "WHERE ID_EQUIPEMENT = :id"
+            );
+
+        query.bindValue(":id", m_editId);
+
+        if (!query.exec())
+        {
+            QMessageBox::critical(
+                this,
+                "Erreur Oracle",
+                "Impossible de récupérer l'équipement :\n"
+                    + query.lastError().text()
+                );
+            return;
+        }
+
+        if (!query.next())
+        {
+            QMessageBox::warning(
+                this,
+                "Équipement introuvable",
+                "Cet équipement n'existe pas dans Oracle."
+                );
+            return;
+        }
+
+        // Lire les données récupérées
+        const QString id = query.value(0).toString();
+        const QString nom = query.value(1).toString();
+        const QString localisation = query.value(2).toString();
+        const QString statut = query.value(3).toString();
+        const QString type = query.value(5).toString().trimmed();
+
+        QString dateInstallation;
+
+        if (query.value(4).canConvert<QDate>())
+            dateInstallation = query.value(4).toDate().toString("dd/MM/yyyy");
+        else
+            dateInstallation = query.value(4).toString();
+
+        // Conserver les images publiques originales
+        QString imageUrl;
+
+        if (type == "Station météo")
+        {
+            imageUrl =
+                "https://commons.wikimedia.org/wiki/File:Weather_station.jpg";
+        }
+        else if (type == "Thermomètre")
+        {
+            imageUrl =
+                "https://commons.wikimedia.org/wiki/File:Thermometer.jpg";
+        }
+        else if (type == "Baromètre")
+        {
+            imageUrl =
+                "https://commons.wikimedia.org/wiki/File:Barometer.jpg";
+        }
+        else if (type == "Anémomètre")
+        {
+            imageUrl =
+                "https://commons.wikimedia.org/wiki/File:Anemometer.jpg";
+        }
+        else if (type == "Pluviomètre")
+        {
+            imageUrl =
+                "https://commons.wikimedia.org/wiki/File:Pluviom%C3%A8tre.JPG";
+        }
+        else if (type == "Hygromètre")
+        {
+            imageUrl =
+                "https://commons.wikimedia.org/wiki/File:Hygrometer.jpg";
+        }
+        else if (type == "Capteur météo")
+        {
+            imageUrl =
+                "https://commons.wikimedia.org/wiki/File:Weather_sensor_on_Curiosity.jpg";
+        }
+        else
+        {
+            QMessageBox::warning(
+                this,
+                "Type non reconnu",
+                "Aucune image disponible pour ce type d'équipement."
+                );
+
+            m_qrPreview->clear();
+            m_qrPreview->setText("QR");
+            m_qrImage = QImage();
+
+            return;
+        }
+
+        // Le QR contient le lien de l'image ET les données Oracle
+        QString qrContent =
+            "SMART WEATHER MANAGEMENT\n"
+            "Image : " + imageUrl + "\n"
+                         "Identifiant : " + id + "\n"
+                   "Equipement : " + nom + "\n"
+                    "Localisation : " + localisation + "\n"
+                             "Statut : " + statut + "\n"
+                       "Date installation : " + dateInstallation + "\n"
+                                 "Type : " + type;
+
+        QByteArray qrText = qrContent.toUtf8();
 
         qrcodegen::QrCode qr =
             qrcodegen::QrCode::encodeText(
@@ -1343,7 +1470,7 @@ void WeatherWiseTest::onGenerateQrCode()
             }
         }
 
-        // Afficher le QR dans un aperçu plus petit
+        // Afficher le QR dans l'aperçu
         m_qrPreview->setPixmap(
             QPixmap::fromImage(m_qrImage).scaled(
                 180,
@@ -1359,9 +1486,14 @@ void WeatherWiseTest::onGenerateQrCode()
                 "Code QR généré automatiquement.\n\n"
                 "Équipement : %1\n\n"
                 "Identifiant : %2\n\n"
-                "Le QR Code contient les 7 attributs "
-                "de l'équipement."
-                ).arg(e.getNom()).arg(e.getId())
+                "Type : %3\n\n"
+                "Le QR Code contient les informations "
+                "de l'équipement ainsi que le lien "
+                "vers son image correspondante."
+                )
+                .arg(nom)
+                .arg(id)
+                .arg(type)
             );
     }
     catch (const std::exception &ex)
@@ -1666,16 +1798,31 @@ bool WeatherWiseTest::readForm(Equipement &e)
         return false;
     }
 
+    // Vérifier que la date d'installation n'est pas dans le futur
+    QDate dateInstallation = m_date->date();
+
+    if (dateInstallation > QDate::currentDate())
+    {
+        QMessageBox::warning(
+            this,
+            "Date invalide",
+            QString::fromUtf8(
+                "La date d'installation ne peut pas être dans le future."
+                )
+            );
+
+        return false;
+    }
+
     e.setNom(nom);
     e.setLocalisation(m_loc->currentText());
     e.setIdStation(m_station->currentData().toString());
-    e.setDateInstallation(m_date->date());
+    e.setDateInstallation(dateInstallation);
     e.setStatut(m_statut->currentText());
     e.setType(m_type->currentText());
 
     return true;
 }
-
 // ==========================================
 // AJOUTER
 // ==========================================
