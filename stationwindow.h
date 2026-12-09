@@ -21,6 +21,7 @@
 class QNetworkAccessManager;
 class QNetworkReply;
 class QTimer;
+class QSerialPort;
 
 /*
  * Classe représentant une station météo
@@ -138,6 +139,10 @@ class StationWindow : public QMainWindow
     qint64 lastGeocodingRequestMs;
     QString lastRequestedGeocodingLocation;
     QHash<QString, QPair<double, double>> geocodingCache;
+    QSerialPort *temperatureSerialPort;
+    QTimer *temperatureTimeoutTimer;
+    QLabel *temperatureStatusLabel;
+    QString temperatureSerialBuffer;
 
     // Données
     QVector<Station> stations;
@@ -165,11 +170,15 @@ private:
     // Méthodes privées : données
 
     void loadDemoData();
-    void loadStationsFromDatabase();
+    bool loadStationsFromDatabase(const QString &search = QString(),
+                                  const QString &sortOption = QStringLiteral("ID"));
     void loadBureauxFromDatabase();
     void recommendBureau();
     void scheduleGeocoding(const QString &location);
     void requestGeocoding();
+    void readSensorTemperature();
+    void handleTemperatureSerialData();
+    void finishTemperatureRead(const QString &message);
 
     // Méthodes privées : tableau et formulaire
 

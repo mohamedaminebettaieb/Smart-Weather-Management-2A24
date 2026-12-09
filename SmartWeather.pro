@@ -1,5 +1,5 @@
 
-QT += widgets printsupport sql network
+QT += widgets printsupport sql network serialport
 
 CONFIG += c++17
 TEMPLATE = app

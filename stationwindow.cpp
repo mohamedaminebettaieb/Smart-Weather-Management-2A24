@@ -39,10 +39,35 @@
 #include <QJsonDocument>
 #include <QJsonObject>
 #include <QTimer>
+#include <QSerialPort>
+#include <QSerialPortInfo>
 #include <algorithm>
 #include <cmath>
 #include <functional>
 #include <memory>
+
+namespace {
+QString stationOrderColumn(const QString &sortOption)
+{
+    if (sortOption == QStringLiteral("Nom"))
+        return QStringLiteral("UPPER(NOM_STATION)");
+    if (sortOption == QStringLiteral("Localisation"))
+        return QStringLiteral("UPPER(LOCALISATION_STATION)");
+    if (sortOption == QStringLiteral("Date d'installation"))
+        return QStringLiteral("DATE_INSTALLATION_STATION");
+    if (sortOption == QStringLiteral("Statut"))
+        return QStringLiteral("UPPER(STATUT_STATION)");
+    return QStringLiteral("ID_STATION");
+}
+
+QString stationSearchPattern(QString search)
+{
+    search.replace(QStringLiteral("\\"), QStringLiteral("\\\\"));
+    search.replace(QStringLiteral("%"), QStringLiteral("\\%"));
+    search.replace(QStringLiteral("_"), QStringLiteral("\\_"));
+    return QLatin1Char('%') + search + QLatin1Char('%');
+}
+}
 
 
 // ============================================================
@@ -244,7 +269,10 @@ StationWindow::StationWindow(QWidget *parent)
       geocodingReply(nullptr),
       geocodingDebounceTimer(nullptr),
       geocodingGeneration(0),
-      lastGeocodingRequestMs(0)
+      lastGeocodingRequestMs(0),
+      temperatureSerialPort(new QSerialPort(this)),
+      temperatureTimeoutTimer(new QTimer(this)),
+      temperatureStatusLabel(nullptr)
 {
     setWindowTitle(
         "SmartWeather - Gestion des stations"
@@ -1088,6 +1116,12 @@ QGroupBox *StationWindow::createActionBar()
             "↻  Vider"
             );
 
+    QPushButton *temperatureButton = new QPushButton("Température actuelle");
+    temperatureButton->setToolTip("Lire la température mesurée par le capteur DHT11");
+
+    temperatureStatusLabel = new QLabel("Température : —");
+    temperatureStatusLabel->setToolTip("Température mesurée physiquement par le capteur DHT11");
+
 
     layout->addWidget(
         addButton
@@ -1104,6 +1138,9 @@ QGroupBox *StationWindow::createActionBar()
     layout->addWidget(
         clearButton
         );
+
+    layout->addWidget(temperatureButton);
+    layout->addWidget(temperatureStatusLabel);
 
 
     layout->addSpacing(20);
@@ -1241,6 +1278,9 @@ QGroupBox *StationWindow::createActionBar()
         }
         );
 
+    connect(temperatureButton, &QPushButton::clicked,
+            this, &StationWindow::readSensorTemperature);
+
 
     connect(
         sortButton,
@@ -1285,8 +1325,110 @@ QGroupBox *StationWindow::createActionBar()
         }
         );
 
+    temperatureTimeoutTimer->setSingleShot(true);
+    connect(temperatureTimeoutTimer, &QTimer::timeout, this, [this]() {
+        finishTemperatureRead("Lecture impossible : aucune température valide reçue du capteur.");
+    });
+    connect(temperatureSerialPort, &QSerialPort::readyRead,
+            this, &StationWindow::handleTemperatureSerialData);
+    connect(temperatureSerialPort, &QSerialPort::errorOccurred, this,
+            [this](QSerialPort::SerialPortError error) {
+        if (error != QSerialPort::NoError && temperatureSerialPort->isOpen())
+            finishTemperatureRead("Erreur de communication série : " + temperatureSerialPort->errorString());
+    });
+
 
     return box;
+}
+
+void StationWindow::readSensorTemperature()
+{
+    if (temperatureSerialPort->isOpen()) {
+        temperatureStatusLabel->setText("Lecture du capteur en cours…");
+        return;
+    }
+
+    QString arduinoPort;
+    const QList<QSerialPortInfo> ports = QSerialPortInfo::availablePorts();
+    for (const QSerialPortInfo &info : ports) {
+        const QString identity = (info.portName() + QLatin1Char(' ') + info.description()
+                                  + QLatin1Char(' ') + info.manufacturer()).toLower();
+        const quint16 vendorId = info.hasVendorIdentifier() ? info.vendorIdentifier() : 0;
+        if (identity.contains("arduino") || identity.contains("ch340")
+            || identity.contains("usb serial") || identity.contains("ftdi")
+            || vendorId == 0x2341 || vendorId == 0x2A03
+            || vendorId == 0x1A86 || vendorId == 0x0403) {
+            arduinoPort = info.portName();
+            break;
+        }
+    }
+
+    if (ports.isEmpty()) {
+        temperatureStatusLabel->setText("Arduino non connecté");
+        return;
+    }
+    if (arduinoPort.isEmpty() && ports.size() == 1)
+        arduinoPort = ports.first().portName();
+    if (arduinoPort.isEmpty()) {
+        temperatureStatusLabel->setText("Arduino introuvable");
+        temperatureStatusLabel->setToolTip("Vérifiez la connexion USB et le pilote de l'Arduino.");
+        return;
+    }
+
+    temperatureSerialPort->setPortName(arduinoPort);
+    temperatureSerialPort->setBaudRate(QSerialPort::Baud9600);
+    temperatureSerialPort->setDataBits(QSerialPort::Data8);
+    temperatureSerialPort->setParity(QSerialPort::NoParity);
+    temperatureSerialPort->setStopBits(QSerialPort::OneStop);
+    temperatureSerialPort->setFlowControl(QSerialPort::NoFlowControl);
+    temperatureSerialBuffer.clear();
+
+    if (!temperatureSerialPort->open(QIODevice::ReadOnly)) {
+        temperatureStatusLabel->setText("Port indisponible : " + temperatureSerialPort->errorString());
+        return;
+    }
+
+    temperatureStatusLabel->setText("Lecture en cours…");
+    temperatureTimeoutTimer->start(7000);
+}
+
+void StationWindow::handleTemperatureSerialData()
+{
+    temperatureSerialBuffer.append(QString::fromLatin1(temperatureSerialPort->readAll()));
+    if (temperatureSerialBuffer.size() > 4096)
+        temperatureSerialBuffer = temperatureSerialBuffer.right(1024);
+
+    int newline = -1;
+    while ((newline = temperatureSerialBuffer.indexOf(QLatin1Char('\n'))) >= 0) {
+        const QString line = temperatureSerialBuffer.left(newline).trimmed();
+        temperatureSerialBuffer.remove(0, newline + 1);
+        if (!line.startsWith(QStringLiteral("TEMP:"))) {
+            if (line == QStringLiteral("ERR:SENSOR")) {
+                finishTemperatureRead("Lecture invalide : vérifiez le capteur DHT11.");
+                return;
+            }
+            continue;
+        }
+
+        bool ok = false;
+        const double value = line.mid(5).trimmed().toDouble(&ok);
+        if (!ok || !std::isfinite(value) || value < 0.0 || value > 50.0) {
+            finishTemperatureRead("Valeur invalide reçue du capteur DHT11.");
+            return;
+        }
+        finishTemperatureRead(QString("Température : %1 °C")
+                                  .arg(value, 0, 'f', 1));
+        return;
+    }
+}
+
+void StationWindow::finishTemperatureRead(const QString &message)
+{
+    temperatureTimeoutTimer->stop();
+    if (temperatureSerialPort->isOpen())
+        temperatureSerialPort->close();
+    temperatureSerialBuffer.clear();
+    temperatureStatusLabel->setText(message);
 }
 
 
@@ -1701,15 +1843,35 @@ void StationWindow::setupStyle()
 // DEMO DATA
 // ============================================================
 
-void StationWindow::loadStationsFromDatabase()
+bool StationWindow::loadStationsFromDatabase(const QString &search,
+                                             const QString &sortOption)
 {
-    stations.clear();
+    QVector<Station> loadedStations;
 
     QSqlQuery query(QSqlDatabase::database());
-    if (!query.exec(
-            "SELECT ID_STATION, NOM_STATION, LOCALISATION_STATION, LATITUDE, LONGITUDE, "
-            "DATE_INSTALLATION_STATION, TYPE_STATION, STATUT_STATION, ID_BUREAU "
-            "FROM STATIONS ORDER BY ID_STATION"))
+    QString sql =
+        "SELECT ID_STATION, NOM_STATION, LOCALISATION_STATION, LATITUDE, LONGITUDE, "
+        "DATE_INSTALLATION_STATION, TYPE_STATION, STATUT_STATION, ID_BUREAU "
+        "FROM STATIONS";
+    const QString trimmedSearch = search.trimmed();
+    if (!trimmedSearch.isEmpty())
+    {
+        sql += " WHERE UPPER(TO_CHAR(ID_STATION)) LIKE UPPER(?) ESCAPE '\\' "
+               "OR UPPER(NOM_STATION) LIKE UPPER(?) ESCAPE '\\' "
+               "OR UPPER(LOCALISATION_STATION) LIKE UPPER(?) ESCAPE '\\' "
+               "OR UPPER(TYPE_STATION) LIKE UPPER(?) ESCAPE '\\' "
+               "OR UPPER(STATUT_STATION) LIKE UPPER(?) ESCAPE '\\'";
+    }
+    sql += " ORDER BY " + stationOrderColumn(sortOption);
+
+    const bool prepared = query.prepare(sql);
+    if (prepared && !trimmedSearch.isEmpty())
+    {
+        const QString pattern = stationSearchPattern(trimmedSearch);
+        for (int i = 0; i < 5; ++i)
+            query.addBindValue(pattern);
+    }
+    if (!prepared || !query.exec())
     {
         QMessageBox::critical(
             this,
@@ -1717,7 +1879,7 @@ void StationWindow::loadStationsFromDatabase()
             "Impossible de charger les stations depuis la base de données.\n"
                 + query.lastError().text()
             );
-        return;
+        return false;
     }
 
     while (query.next())
@@ -1737,8 +1899,10 @@ void StationWindow::loadStationsFromDatabase()
         station.setType(query.value(6).toString());
         station.setEtat(query.value(7).toString());
         station.setBureauId(query.value(8).toInt());
-        stations.append(station);
+        loadedStations.append(station);
     }
+    stations = std::move(loadedStations);
+    return true;
 }
 
 void StationWindow::loadBureauxFromDatabase()
@@ -2212,44 +2376,14 @@ void StationWindow::loadDemoData()
 
 void StationWindow::refreshTable()
 {
-    QString search =
-        searchEdit
-            ? searchEdit->text().trimmed().toLower()
-            : "";
-
+    if (!loadStationsFromDatabase(searchEdit ? searchEdit->text() : QString(),
+                                  sortCombo ? sortCombo->currentText() : QStringLiteral("ID")))
+        return;
 
     table->setRowCount(0);
 
-
     for (const Station &station : stations)
     {
-        bool visible = true;
-
-
-        if (!search.isEmpty())
-        {
-            QString data =
-                QString::number(station.getId())
-                + " "
-                + station.getNom()
-                + " "
-                + station.getLocalisation()
-                + " "
-                + station.getType()
-                + " "
-                + station.getEtat();
-
-            if (!data.toLower().contains(search))
-            {
-                visible = false;
-            }
-        }
-
-
-        if (!visible)
-            continue;
-
-
         int row =
             table->rowCount();
 
@@ -2784,76 +2918,6 @@ void StationWindow::searchStations()
 
 void StationWindow::sortStations()
 {
-    QString criterion =
-        sortCombo->currentText();
-
-
-    if (criterion == "Nom")
-    {
-        std::sort(
-            stations.begin(),
-            stations.end(),
-            [](const Station &a,
-               const Station &b)
-            {
-                return a.getNom().toLower()
-                < b.getNom().toLower();
-            }
-            );
-    }
-    else if (criterion == "ID")
-    {
-        std::sort(
-            stations.begin(),
-            stations.end(),
-            [](const Station &a,
-               const Station &b)
-            {
-                return a.getId() < b.getId();
-            }
-            );
-    }
-    else if (criterion == "Localisation")
-    {
-        std::sort(
-            stations.begin(),
-            stations.end(),
-            [](const Station &a,
-               const Station &b)
-            {
-                return a.getLocalisation().toLower()
-                < b.getLocalisation().toLower();
-            }
-            );
-    }
-    else if (criterion == "Date d'installation")
-    {
-        std::sort(
-            stations.begin(),
-            stations.end(),
-            [](const Station &a,
-               const Station &b)
-            {
-                return a.getDateInstallation()
-                       < b.getDateInstallation();
-            }
-            );
-    }
-    else if (criterion == "Statut")
-    {
-        std::sort(
-            stations.begin(),
-            stations.end(),
-            [](const Station &a,
-               const Station &b)
-            {
-                return a.getEtat().toLower()
-                < b.getEtat().toLower();
-            }
-            );
-    }
-
-
     refreshTable();
 }
 
@@ -3031,6 +3095,10 @@ void StationWindow::exportStations()
 
     if (!fileName.endsWith(".pdf", Qt::CaseInsensitive))
         fileName += ".pdf";
+
+    if (!loadStationsFromDatabase(QString(),
+                                  sortCombo ? sortCombo->currentText() : QStringLiteral("ID")))
+        return;
 
     QPdfWriter writer(fileName);
     writer.setPageSize(QPageSize(QPageSize::A4));
