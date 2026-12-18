@@ -11,7 +11,6 @@
 #include <QString>
 #include <QStringList>
 #include <QStackedWidget>
-#include <QRadioButton>
 #include <QCheckBox>
 #include <QDateTime>
 #include <QWidget>
@@ -131,8 +130,7 @@ private slots:
     void deconnecter();
     void ouvrirRecuperation();
     void retourConnexion();
-    void majPlaceholderRecup();
-    void envoyerCode();
+    void afficherQuestion();
     void reinitialiserMdp();
 
     // gestion des utilisateurs
@@ -152,6 +150,7 @@ private:
 
     QList<Utilisateur> utilisateurs;
     QStringList rolesDisponibles;
+    QStringList questionsSecretes;
     QStringList activites;
 
     QWidget *centralWidget;
@@ -168,18 +167,16 @@ private:
     int utilisateurConnecte;
 
     // ----- mot de passe oublié -----
-    QRadioButton *radioEmail;
-    QRadioButton *radioTel;
     QLineEdit *recupContact;
-    QLineEdit *recupCode;
+    QLabel *recupQuestion;
+    QLineEdit *recupReponse;
     QLineEdit *recupNouveau;
     QLineEdit *recupConfirm;
     QLabel *recupInfo1;
     QLabel *recupInfo2;
     int recupId;
     int recupEssais;
-    QString recupCodeAttendu;
-    QDateTime recupExpiration;
+    QDateTime recupBloqueJusqua;
 
     // ----- en-tête -----
     QLabel *titre;
@@ -195,6 +192,8 @@ private:
     QLineEdit *champTel;
     QLineEdit *champEmail;
     QLineEdit *champMdp;
+    QComboBox *champQuestion;
+    QLineEdit *champReponse;
     QComboBox *champRole;
     QLabel *infoAcces;
     QLabel *erreur;
@@ -238,6 +237,7 @@ private:
     int trouverUtilisateur(int id);
     bool aAcces(const QString &role);
     QString hacher(const QString &mdp);
+    QString hacherReponse(const QString &reponse);
 };
 
 #endif

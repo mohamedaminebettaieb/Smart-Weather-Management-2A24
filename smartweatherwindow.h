@@ -2,11 +2,11 @@
 #define SMARTWEATHERWINDOW_H
 
 #include <QMainWindow>
+#include <QString>
 
 class QPushButton;
 class QFrame;
 class QStackedWidget;
-class QString;
 class QWidget;
 class GBureaux;
 class Gutilisateur;
@@ -14,6 +14,7 @@ class StationWindow;
 class Technicienne;
 class WeatherWiseTest;
 class AssistantWindow;
+class QEvent;
 
 class SmartWeatherWindow : public QMainWindow
 {
@@ -26,6 +27,8 @@ private:
     void preparePage(QWidget *page);
     void showPage(QWidget *page, QPushButton *activeButton);
     void updateActiveButton(QPushButton *activeButton);
+    void openAssistant();
+    bool eventFilter(QObject *watched, QEvent *event) override;
 
     QStackedWidget *stack;
     QPushButton *bureauButton;
@@ -33,13 +36,15 @@ private:
     QPushButton *stationsButton;
     QPushButton *techniciensButton;
     QPushButton *usersButton;
-    QPushButton *assistantButton;
     StationWindow *stationWindow;
     Technicienne *technicienneWindow;
     GBureaux *bureauxWindow;
     WeatherWiseTest *equipmentWindow;
     Gutilisateur *usersWindow;
     AssistantWindow *assistantWindow;
+    QPushButton *assistantFloatingButton;
+    QWidget *assistantPanel;
+    QString currentInterfaceName;
 };
 
 #endif // SMARTWEATHERWINDOW_H

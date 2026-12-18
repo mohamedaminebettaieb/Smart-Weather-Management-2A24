@@ -7,6 +7,7 @@
 #include <QVariant>
 #include <QMetaType>
 #include <QDebug>
+#include <utility>
 #include "connection.h"
 
 
@@ -419,7 +420,9 @@ QSqlQueryModel *EquipementDAO::rechercher(const QString &texte)
     }
 
     QSqlQueryModel *model = new QSqlQueryModel();
-    model->setQuery(query);
+    model->setQuery(std::move(query));
+    if (model->lastError().isValid())
+        qDebug() << "Erreur recherche (modele) :" << model->lastError().text();
 
     return model;
 }

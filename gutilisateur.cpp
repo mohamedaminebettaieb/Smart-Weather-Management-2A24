@@ -15,10 +15,6 @@
 #include <QDir>
 #include <QCryptographicHash>
 #include <QTimer>
-#include <QTime>
-#if QT_VERSION >= QT_VERSION_CHECK(5, 10, 0)
-#include <QRandomGenerator>
-#endif
 #include <algorithm>
 
 // Compte de démonstration (sans base de données) : 1 = actif, 0 = désactivé.
@@ -39,6 +35,7 @@ Gutilisateur::Gutilisateur(QWidget *parent)
     loginEchecs = 0;
     recupId = -1;
     recupEssais = 0;
+    recupBloqueJusqua = QDateTime();
     labelActivite = 0;
 
     // Liste des rôles (modifie-la ici si besoin)
@@ -48,6 +45,13 @@ Gutilisateur::Gutilisateur(QWidget *parent)
                      << "Météorologue"
                      << "Ingénieur"
                      << "Responsable de station";
+
+    questionsSecretes << "Quel est le nom de ton premier animal de compagnie ?"
+                      << "Dans quelle ville es-tu né(e) ?"
+                      << "Quel est le prénom de ton meilleur(e) ami(e) d'enfance ?"
+                      << "Quel est le nom de ton école primaire ?"
+                      << "Quel est ton plat préféré ?"
+                      << "Quel est le nom de jeune fille de ta mère ?";
 
     construireInterface();
 
@@ -246,6 +250,11 @@ void Gutilisateur::construireInterface()
     champMdp = new QLineEdit();
     champMdp->setEchoMode(QLineEdit::Password);
 
+    champQuestion = new QComboBox();
+    champQuestion->addItems(questionsSecretes);
+    champReponse = new QLineEdit();
+    champReponse->setPlaceholderText("Réponse à la question secrète");
+
     infoAcces = new QLabel();
     infoAcces->setObjectName("petit");
 
@@ -279,6 +288,11 @@ void Gutilisateur::construireInterface()
     g->addWidget(champMdp, 3, 1);
     g->addWidget(etiquette("Accès :"), 3, 2);
     g->addWidget(infoAcces, 3, 3);
+
+    g->addWidget(etiquette("Question secrète :"), 4, 0);
+    g->addWidget(champQuestion, 4, 1);
+    g->addWidget(etiquette("Réponse :"), 4, 2);
+    g->addWidget(champReponse, 4, 3);
 
     g->setColumnMinimumWidth(0, 110);
     g->setColumnMinimumWidth(2, 110);
@@ -635,15 +649,11 @@ void Gutilisateur::construireLogin()
     pileLogin->addWidget(vue0);
 
 
-    // ---------- Vue 1 : mot de passe oublié (envoi du code) ----------
+    // ---------- Vue 1 : mot de passe oublié (question secrète) ----------
     QWidget *vue1 = new QWidget();
     QVBoxLayout *l1 = new QVBoxLayout(vue1);
     l1->setContentsMargins(0, 8, 0, 0);
     l1->setSpacing(10);
-
-    radioEmail = new QRadioButton("Recevoir le code par email");
-    radioTel = new QRadioButton("Recevoir le code par SMS (numéro de téléphone)");
-    radioEmail->setChecked(true);
 
     recupContact = new QLineEdit();
     recupContact->setPlaceholderText("✉  Votre adresse email");
@@ -651,33 +661,33 @@ void Gutilisateur::construireLogin()
     recupInfo1 = new QLabel();
     recupInfo1->setWordWrap(true);
 
-    QPushButton *btnEnvoyer = new QPushButton("Envoyer le code");
-    btnEnvoyer->setObjectName("btnLogin");
+    QPushButton *btnContinuer = new QPushButton("Continuer");
+    btnContinuer->setObjectName("btnLogin");
 
     QPushButton *retour1 = lien("←  Retour à la connexion");
 
     l1->addWidget(titreVue("Mot de passe oublié"));
-    l1->addWidget(sousVue("Choisissez comment recevoir votre code de vérification"));
+    l1->addWidget(sousVue("Saisissez votre email pour afficher votre question secrète"));
     l1->addSpacing(6);
-    l1->addWidget(radioEmail);
-    l1->addWidget(radioTel);
     l1->addWidget(recupContact);
     l1->addWidget(recupInfo1);
-    l1->addWidget(btnEnvoyer);
+    l1->addWidget(btnContinuer);
     l1->addWidget(retour1, 0, Qt::AlignCenter);
 
     pileLogin->addWidget(vue1);
 
 
-    // ---------- Vue 2 : code + nouveau mot de passe ----------
+    // ---------- Vue 2 : question secrète + nouveau mot de passe ----------
     QWidget *vue2 = new QWidget();
     QVBoxLayout *l2 = new QVBoxLayout(vue2);
     l2->setContentsMargins(0, 8, 0, 0);
     l2->setSpacing(10);
 
-    recupCode = new QLineEdit();
-    recupCode->setMaxLength(6);
-    recupCode->setPlaceholderText("🔑  Code à 6 chiffres");
+    recupQuestion = new QLabel();
+    recupQuestion->setObjectName("questionLogin");
+    recupQuestion->setWordWrap(true);
+    recupReponse = new QLineEdit();
+    recupReponse->setPlaceholderText("💬  Votre réponse");
 
     recupNouveau = new QLineEdit();
     recupNouveau->setEchoMode(QLineEdit::Password);
@@ -695,10 +705,11 @@ void Gutilisateur::construireLogin()
 
     QPushButton *retour2 = lien("←  Retour à la connexion");
 
-    l2->addWidget(titreVue("Vérification"));
-    l2->addWidget(sousVue("Saisissez le code reçu, puis choisissez un nouveau mot de passe"));
+    l2->addWidget(titreVue("Question secrète"));
+    l2->addWidget(sousVue("Répondez à votre question, puis choisissez un nouveau mot de passe"));
     l2->addSpacing(6);
-    l2->addWidget(recupCode);
+    l2->addWidget(recupQuestion);
+    l2->addWidget(recupReponse);
     l2->addWidget(recupNouveau);
     l2->addWidget(recupConfirm);
     l2->addWidget(recupInfo2);
@@ -715,9 +726,9 @@ void Gutilisateur::construireLogin()
     connect(btnOublie, SIGNAL(clicked()), this, SLOT(ouvrirRecuperation()));
     connect(retour1, SIGNAL(clicked()), this, SLOT(retourConnexion()));
     connect(retour2, SIGNAL(clicked()), this, SLOT(retourConnexion()));
-    connect(radioEmail, SIGNAL(toggled(bool)), this, SLOT(majPlaceholderRecup()));
-    connect(btnEnvoyer, SIGNAL(clicked()), this, SLOT(envoyerCode()));
-    connect(recupContact, SIGNAL(returnPressed()), this, SLOT(envoyerCode()));
+    connect(btnContinuer, SIGNAL(clicked()), this, SLOT(afficherQuestion()));
+    connect(recupContact, SIGNAL(returnPressed()), this, SLOT(afficherQuestion()));
+    connect(recupReponse, SIGNAL(returnPressed()), this, SLOT(reinitialiserMdp()));
     connect(btnReset, SIGNAL(clicked()), this, SLOT(reinitialiserMdp()));
 
     connect(afficherMdp, &QCheckBox::toggled, [this](bool on)
@@ -734,6 +745,8 @@ void Gutilisateur::construireLogin()
         "QLabel#logoLogin { color: #1E55C8; font-size: 15px; font-weight: bold; }"
         "QLabel#titreLogin { color: #1E293B; font-size: 24px; font-weight: bold; }"
         "QLabel#sousLogin { color: #64748B; font-size: 13px; }"
+        "QLabel#questionLogin { color: #1E293B; font-size: 14px; font-weight: bold;"
+        "background: #EFF6FF; border-radius: 8px; padding: 10px; }"
         "QLineEdit { border: 1px solid #CBD5E1; border-radius: 8px; padding: 11px;"
         "background: white; color: #1E293B; font-size: 14px; }"
         "QLineEdit:focus { border: 1px solid #2563EB; }"
@@ -858,8 +871,6 @@ void Gutilisateur::ouvrirRecuperation()
 {
     recupContact->clear();
     recupInfo1->clear();
-    radioEmail->setChecked(true);
-    majPlaceholderRecup();
 
     pileLogin->setCurrentIndex(1);
 }
@@ -867,13 +878,13 @@ void Gutilisateur::ouvrirRecuperation()
 void Gutilisateur::retourConnexion()
 {
     recupContact->clear();
-    recupCode->clear();
+    recupQuestion->clear();
+    recupReponse->clear();
     recupNouveau->clear();
     recupConfirm->clear();
     recupInfo1->clear();
     recupInfo2->clear();
 
-    recupCodeAttendu.clear();
     recupId = -1;
 
     loginMdp->clear();
@@ -882,42 +893,43 @@ void Gutilisateur::retourConnexion()
     pileLogin->setCurrentIndex(0);
 }
 
-void Gutilisateur::majPlaceholderRecup()
+void Gutilisateur::afficherQuestion()
 {
-    recupContact->setPlaceholderText(radioEmail->isChecked()
-                                     ? "✉  Votre adresse email"
-                                     : "📱  Votre numéro de téléphone (8 chiffres)");
-
-    recupContact->clear();
-    recupInfo1->clear();
-}
-
-void Gutilisateur::envoyerCode()
-{
-    QString contact = recupContact->text().trimmed();
-    bool parEmail = radioEmail->isChecked();
+    const QString email = recupContact->text().trimmed();
 
     recupInfo1->setStyleSheet("color: #DC2626; font-weight: bold;");
 
-    if (contact.isEmpty())
+    if (recupBloqueJusqua.isValid() && QDateTime::currentDateTime() < recupBloqueJusqua)
     {
-        recupInfo1->setText(parEmail ? "⚠  Saisissez votre adresse email."
-                                     : "⚠  Saisissez votre numéro de téléphone.");
+        const int remaining = QDateTime::currentDateTime().secsTo(recupBloqueJusqua);
+        recupInfo1->setText(QString("⚠  Trop d'essais. Réessayez dans %1 secondes.").arg(remaining));
         return;
     }
 
-    // On cherche un compte AVEC accès qui correspond
+    if (email.isEmpty())
+    {
+        recupInfo1->setText("⚠  Saisissez votre adresse email.");
+        return;
+    }
+
+    // Relire Oracle pour éviter d'utiliser une question secrète obsolète en mémoire.
+    QString errBd;
+    const QList<Utilisateur> frais = Utilisateur::afficher(&errBd);
+    if (!errBd.isEmpty())
+    {
+        recupInfo1->setText("⚠  Impossible de vérifier ce compte dans la base de données.");
+        return;
+    }
+    utilisateurs = frais;
+    trierUtilisateurs();
+
     int index = -1;
 
     for (int i = 0; i < utilisateurs.size(); i++)
     {
         const Utilisateur &u = utilisateurs.at(i);
 
-        bool correspond = parEmail
-                              ? (u.getEmail().compare(contact, Qt::CaseInsensitive) == 0)
-                              : (u.getTel() == contact);
-
-        if (correspond && aAcces(u.getRole()))
+        if (u.getEmail().compare(email, Qt::CaseInsensitive) == 0)
         {
             index = i;
             break;
@@ -926,36 +938,21 @@ void Gutilisateur::envoyerCode()
 
     if (index == -1)
     {
-        recupInfo1->setText("⚠  Aucun compte avec accès ne correspond à ces informations.");
+        recupInfo1->setText("⚠  Aucun compte ne correspond à cet email.");
         return;
     }
 
-    // Code à 6 chiffres
-    int code;
+    const Utilisateur &u = utilisateurs.at(index);
+    if (u.getQuestionSecrete().isEmpty() || u.getReponseSecrete().isEmpty())
+    {
+        recupInfo1->setText("⚠  Aucune question secrète n'est définie pour ce compte. Contactez un administrateur.");
+        return;
+    }
 
-#if QT_VERSION >= QT_VERSION_CHECK(5, 10, 0)
-    code = QRandomGenerator::global()->bounded(100000, 1000000);
-#else
-    qsrand(QTime::currentTime().msecsSinceStartOfDay());
-    code = 100000 + qrand() % 900000;
-#endif
-
-    recupId = utilisateurs.at(index).getId();
-    recupCodeAttendu = QString::number(code);
-    recupExpiration = QDateTime::currentDateTime().addSecs(300);   // 5 minutes
+    recupId = u.getId();
     recupEssais = 0;
-
-    QString canal = parEmail ? "par email à " + contact
-                             : "par SMS au ***" + contact.right(3);
-
-    // SIMULATION : ici on affiche le code au lieu de l'envoyer vraiment
-    QMessageBox::information(this, "Simulation d'envoi",
-                             "Un code de vérification a été envoyé " + canal + " :\n\n"
-                                 + recupCodeAttendu + "\n\nValable 5 minutes.\n\n"
-                                                      "(Simulation : un vrai envoi d'email ou de SMS nécessite un serveur SMTP "
-                                                      "ou une API SMS.)");
-
-    recupCode->clear();
+    recupQuestion->setText(u.getQuestionSecrete());
+    recupReponse->clear();
     recupNouveau->clear();
     recupConfirm->clear();
     recupInfo2->clear();
@@ -969,35 +966,34 @@ void Gutilisateur::reinitialiserMdp()
 
     int index = trouverUtilisateur(recupId);
 
-    if (index == -1 || recupCodeAttendu.isEmpty())
+    if (index == -1)
     {
         retourConnexion();
         return;
     }
 
-    if (QDateTime::currentDateTime() > recupExpiration)
+    if (recupReponse->text().simplified().isEmpty())
     {
-        recupCodeAttendu.clear();
-        pileLogin->setCurrentIndex(1);
-        recupInfo1->setStyleSheet("color: #DC2626; font-weight: bold;");
-        recupInfo1->setText("⚠  Le code a expiré. Demandez-en un nouveau.");
+        recupInfo2->setText("⚠  Saisissez votre réponse.");
         return;
     }
 
-    if (recupCode->text().trimmed() != recupCodeAttendu)
+    if (hacherReponse(recupReponse->text()) != utilisateurs.at(index).getReponseSecrete().trimmed())
     {
         recupEssais++;
 
         if (recupEssais >= 3)
         {
-            recupCodeAttendu.clear();
+            recupId = -1;
+            recupBloqueJusqua = QDateTime::currentDateTime().addSecs(30);
+            recupReponse->clear();
             pileLogin->setCurrentIndex(1);
             recupInfo1->setStyleSheet("color: #DC2626; font-weight: bold;");
-            recupInfo1->setText("⚠  Trop d'essais. Demandez un nouveau code.");
+            recupInfo1->setText("⚠  Trop d'essais. Réessayez dans 30 secondes.");
             return;
         }
 
-        recupInfo2->setText(QString("⚠  Code incorrect (%1/3).").arg(recupEssais));
+        recupInfo2->setText(QString("⚠  Mauvaise réponse (%1/3).").arg(recupEssais));
         return;
     }
 
@@ -1040,6 +1036,11 @@ QString Gutilisateur::hacher(const QString &mdp)
 {
     return QString(QCryptographicHash::hash(mdp.toUtf8(),
                                             QCryptographicHash::Sha256).toHex());
+}
+
+QString Gutilisateur::hacherReponse(const QString &reponse)
+{
+    return hacher(reponse.simplified().toLower());
 }
 
 
@@ -1190,6 +1191,9 @@ void Gutilisateur::viderFormulaire()
     champEmail->clear();
     champMdp->clear();
     champMdp->setPlaceholderText("Obligatoire pour les rôles avec accès");
+    champQuestion->setCurrentIndex(0);
+    champReponse->clear();
+    champReponse->setPlaceholderText("Obligatoire pour les nouveaux comptes");
     champRole->setCurrentIndex(0);
 
     erreur->clear();
@@ -1220,6 +1224,12 @@ void Gutilisateur::chargerPourModification(int id)
     champMdp->clear();
     champMdp->setPlaceholderText(u.getMdp().isEmpty() ? "Obligatoire pour les rôles avec accès"
                                                       : "Laisser vide pour conserver");
+    const int questionIndex = champQuestion->findText(u.getQuestionSecrete());
+    champQuestion->setCurrentIndex(questionIndex >= 0 ? questionIndex : 0);
+    champReponse->clear();
+    champReponse->setPlaceholderText(u.getReponseSecrete().isEmpty()
+                                         ? "Réponse à la question secrète"
+                                         : "Laisser vide pour conserver");
     erreur->clear();
 
     majAccesFormulaire();
@@ -1243,9 +1253,13 @@ bool Gutilisateur::lireFormulaire(Utilisateur &u, bool edition)
     QString email = champEmail->text().trimmed();
     QString role = champRole->currentText();
     QString mdp = champMdp->text();
+    QString question = champQuestion->currentText();
+    QString reponse = champReponse->text().simplified();
 
     bool acces = aAcces(role);
     bool garderMdp = edition && !u.getMdp().isEmpty();
+    bool garderReponse = edition && !u.getReponseSecrete().isEmpty();
+    bool memeQuestion = (question == u.getQuestionSecrete());
 
     int id = idEnEdition;
 
@@ -1285,6 +1299,27 @@ bool Gutilisateur::lireFormulaire(Utilisateur &u, bool edition)
         return false;
     }
 
+    // Autorise les lettres Unicode, espaces, traits d'union et apostrophes.
+    const auto nomValide = [](const QString &texte) {
+        if (texte.size() < 2)
+            return false;
+        for (const QChar caractere : texte)
+            if (!caractere.isLetter() && caractere != QLatin1Char(' ')
+                && caractere != QLatin1Char('-') && caractere != QLatin1Char('\''))
+                return false;
+        return true;
+    };
+    if (!nomValide(nom))
+    {
+        afficherMessage("⚠  Le nom doit contenir uniquement des lettres (2 minimum).", true);
+        return false;
+    }
+    if (!nomValide(prenom))
+    {
+        afficherMessage("⚠  Le prénom doit contenir uniquement des lettres (2 minimum).", true);
+        return false;
+    }
+
     bool telOk = (tel.length() == 8);
     for (int i = 0; i < tel.length(); i++)
     {
@@ -1321,6 +1356,22 @@ bool Gutilisateur::lireFormulaire(Utilisateur &u, bool edition)
         return false;
     }
 
+    if (reponse.isEmpty() && !edition)
+    {
+        afficherMessage("⚠  Choisissez une question secrète et saisissez la réponse.", true);
+        return false;
+    }
+    if (reponse.isEmpty() && garderReponse && !memeQuestion)
+    {
+        afficherMessage("⚠  Pour changer la question secrète, saisissez aussi une nouvelle réponse.", true);
+        return false;
+    }
+    if (!reponse.isEmpty() && reponse.length() < 2)
+    {
+        afficherMessage("⚠  La réponse secrète doit contenir au moins 2 caractères.", true);
+        return false;
+    }
+
     u.setId(id);
     u.setNom(nom);
     u.setPrenom(prenom);
@@ -1332,6 +1383,12 @@ bool Gutilisateur::lireFormulaire(Utilisateur &u, bool edition)
         u.setMdp(QString());
     else if (!mdp.isEmpty())
         u.setMdp(hacher(mdp));
+
+    if (!reponse.isEmpty())
+    {
+        u.setQuestionSecrete(question);
+        u.setReponseSecrete(hacherReponse(reponse));
+    }
 
     return true;
 }

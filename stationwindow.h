@@ -21,7 +21,7 @@
 class QNetworkAccessManager;
 class QNetworkReply;
 class QTimer;
-class QSerialPort;
+class Arduino;
 
 /*
  * Classe représentant une station météo
@@ -139,10 +139,9 @@ class StationWindow : public QMainWindow
     qint64 lastGeocodingRequestMs;
     QString lastRequestedGeocodingLocation;
     QHash<QString, QPair<double, double>> geocodingCache;
-    QSerialPort *temperatureSerialPort;
-    QTimer *temperatureTimeoutTimer;
+    Arduino *arduino;
     QLabel *temperatureStatusLabel;
-    QString temperatureSerialBuffer;
+    bool temperatureReadPending;
 
     // Données
     QVector<Station> stations;
@@ -177,8 +176,7 @@ private:
     void scheduleGeocoding(const QString &location);
     void requestGeocoding();
     void readSensorTemperature();
-    void handleTemperatureSerialData();
-    void finishTemperatureRead(const QString &message);
+    void saveSensorTemperature(double temperatureC);
 
     // Méthodes privées : tableau et formulaire
 

@@ -27,17 +27,20 @@ QJsonObject makeFunctionTool(const QString &name, const QString &description,
     return tool;
 }
 
-QJsonObject systemMessage()
+QJsonObject systemMessage(const QString &currentInterface = QString())
 {
-    return {{QStringLiteral("role"), QStringLiteral("system")},
-            {QStringLiteral("content"), QStringLiteral(
+    QString instructions = QStringLiteral(
                  "You are SmartWeather's read-only data assistant. Answer in the user's language, French or English. "
                  "For every question asking about database records, fields, relationships, or statistics, call the relevant Oracle read tools first. "
                  "For questions spanning modules, call every relevant tool. Never guess records, schema, relationships, or counts. "
                  "Use only tool results as evidence. If a tool reports unavailable data, state clearly that the information is unavailable. "
                  "If a successful read returns an empty records array, state that no matching records were found; do not infer or create records. "
                  "If the tool result is limited, say that the displayed records are limited. Never claim to have changed the database. "
-                 "You cannot execute SQL; the tools only retrieve information.")}};
+                 "You cannot execute SQL; the tools only retrieve information.");
+    if (!currentInterface.trimmed().isEmpty())
+        instructions += QStringLiteral(" The user is currently viewing the %1 interface; use this as context when relevant, while still answering general SmartWeather questions.").arg(currentInterface);
+    return {{QStringLiteral("role"), QStringLiteral("system")},
+            {QStringLiteral("content"), instructions}};
 }
 
 QJsonArray ollamaTools()
@@ -225,6 +228,13 @@ void OllamaClient::setModel(const QString &newModel)
 {
     if (!newModel.trimmed().isEmpty())
         model = newModel.trimmed();
+}
+
+void OllamaClient::setCurrentInterface(const QString &interfaceName)
+{
+    currentInterface = interfaceName.trimmed();
+    if (!messages.isEmpty())
+        messages[0] = ::systemMessage(currentInterface);
 }
 
 void OllamaClient::setToolExecutor(

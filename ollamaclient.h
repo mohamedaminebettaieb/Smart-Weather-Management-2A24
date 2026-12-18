@@ -22,6 +22,7 @@ public:
     void clearConversation();
     void setEndpoint(const QUrl &endpoint);
     void setModel(const QString &model);
+    void setCurrentInterface(const QString &interfaceName);
     void setToolExecutor(const std::function<QJsonObject(const QString &, const QJsonObject &)> &executor);
 
 signals:
@@ -36,6 +37,7 @@ private:
     QJsonArray messages;
     bool requestInProgress;
     int toolCallsThisTurn;
+    QString currentInterface;
     std::function<QJsonObject(const QString &, const QJsonObject &)> toolExecutor;
 
     void handleReply(QNetworkReply *reply);

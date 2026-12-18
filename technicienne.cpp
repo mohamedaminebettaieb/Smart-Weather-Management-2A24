@@ -14,6 +14,7 @@
 
 #include <QMessageBox>
 #include <QFileDialog>
+#include <QFileInfo>
 #include <QHeaderView>
 #include <QAbstractItemView>
 #include <QTableWidgetItem>
@@ -25,6 +26,8 @@
 
 #include "technicien.h"
 #include "maintenancedialog.h"
+#include "recrutementcv.h"
+#include "cvanalyzer.h"
 
 #include <QDate>
 #include <QTime>
@@ -245,6 +248,8 @@ Technicienne::Technicienne(QWidget *parent)
     btnTrier(nullptr),
     btnRechercher(nullptr),
     btnExporterPDF(nullptr),
+    btnCriteres(nullptr),
+    btnUploadCV(nullptr),
     table(nullptr),
     statisticsWidget(nullptr),
     lblTotal(nullptr),
@@ -632,6 +637,13 @@ QGroupBox *Technicienne::setupTable()
     layout->addLayout(tableHeading);
     connect(maintenanceButton, &QPushButton::clicked,
             this, &Technicienne::ouvrirMaintenance);
+    btnCriteres = new QPushButton(QString::fromUtf8("📋  Critères de recrutement"));
+    btnUploadCV = new QPushButton(QString::fromUtf8("📄  Analyser un CV"));
+    btnUploadCV->setObjectName("primaryButton");
+    tableHeading->addWidget(btnCriteres);
+    tableHeading->addWidget(btnUploadCV);
+    connect(btnCriteres, &QPushButton::clicked, this, &Technicienne::ouvrirCriteres);
+    connect(btnUploadCV, &QPushButton::clicked, this, &Technicienne::uploadCvAutomatique);
 
     table = new QTableWidget;
     table->setColumnCount(NB_COLONNES);
@@ -1474,6 +1486,114 @@ void Technicienne::ouvrirMaintenance()
     connect(&dialog, &MaintenanceDialog::equipementsModifies,
             this, &Technicienne::equipementsModifies);
     dialog.exec();
+}
+
+void Technicienne::ouvrirCriteres()
+{
+    CriteresDialog dialog(this);
+    dialog.exec();
+}
+
+void Technicienne::uploadCvAutomatique()
+{
+    using namespace cvanalyzer;
+
+    std::vector<Critere> criteres = chargerCriteres();
+    const bool criteresActifs = std::any_of(criteres.cbegin(), criteres.cend(),
+                                             [](const Critere &critere) { return critere.actif; });
+    if (!criteresActifs)
+    {
+        QMessageBox::information(this, QString::fromUtf8("Critères de recrutement"),
+                                 QString::fromUtf8("Définissez d'abord les critères recherchés."));
+        CriteresDialog dialog(this);
+        if (dialog.exec() != QDialog::Accepted)
+            return;
+        criteres = chargerCriteres();
+    }
+
+    for (;;)
+    {
+        const QString path = QFileDialog::getOpenFileName(
+            this, QString::fromUtf8("Choisir un CV"), QString(),
+            QString::fromUtf8("CV (*.pdf *.docx);;PDF (*.pdf);;Word (*.docx)"));
+        if (path.isEmpty())
+            return;
+
+        std::string text;
+        QString error;
+        if (!lireTexteCv(path, text, error))
+        {
+            const auto answer = QMessageBox::question(
+                this, QString::fromUtf8("CV illisible"),
+                QString::fromUtf8("Impossible d'analyser ce CV :\n%1\n\nChoisir un autre fichier ?").arg(error),
+                QMessageBox::Yes | QMessageBox::No);
+            if (answer == QMessageBox::Yes)
+                continue;
+            return;
+        }
+
+        const QDate today = QDate::currentDate();
+        const CvInfo info = analyserTexte(text, today.year(), today.month());
+        const Evaluation evaluation = evaluer(info, text, criteres);
+        text.clear();
+
+        CvResultDialog result(info, evaluation, QFileInfo(path).fileName(), this);
+        result.exec();
+        if (result.action() == CvResultDialog::AutreCv)
+            continue;
+        if (result.action() == CvResultDialog::Confirmer)
+        {
+            const auto answer = QMessageBox::question(
+                this, QString::fromUtf8("Préremplir le formulaire"),
+                QString::fromUtf8("Préremplir le formulaire avec les informations extraites ?\n\n"
+                                  "Vérifiez les champs. L'enregistrement en base se fera uniquement après clic sur « Ajouter »."),
+                QMessageBox::Yes | QMessageBox::No);
+            if (answer == QMessageBox::Yes)
+                preremplirDepuisCv(info);
+        }
+        return;
+    }
+}
+
+void Technicienne::preremplirDepuisCv(const cvanalyzer::CvInfo &info)
+{
+    viderChamps();
+    const auto fromUtf8 = [](const std::string &value) {
+        return QString::fromUtf8(value.data(), static_cast<int>(value.size()));
+    };
+
+    // Propose le prochain identifiant observé dans Oracle; l'utilisateur peut le corriger.
+    Technicien dao;
+    const QList<Technicien> technicians = dao.lister();
+    if (dao.derniereErreur().isEmpty())
+    {
+        int nextId = 1;
+        for (const Technicien &technician : technicians)
+            nextId = qMax(nextId, technician.getId() + 1);
+        idTechnicien->setText(QString::number(nextId));
+    }
+
+    nom->setText(fromUtf8(info.nom));
+    prenom->setText(fromUtf8(info.prenom));
+    email->setText(fromUtf8(info.email));
+    telephone->setText(fromUtf8(info.telephone));
+    formation->setText(fromUtf8(info.formation));
+    specialite->setText(fromUtf8(info.specialite));
+    experience->setValue(info.experienceAns >= 0 ? qMin(info.experienceAns, experience->maximum()) : 0);
+
+    QStringList skills;
+    for (const std::string &skill : info.competences)
+        skills << fromUtf8(skill);
+    for (const std::string &certification : info.certifications)
+        skills << fromUtf8(certification);
+    competences->setPlainText(skills.join(", "));
+    statut->setCurrentIndex(0);
+    dateIntegration->setDate(QDate::currentDate());
+
+    QMessageBox::information(this, QString::fromUtf8("Formulaire prérempli"),
+                             QString::fromUtf8("Vérifiez les informations extraites du CV et complétez les champs manquants. "
+                                               "Le candidat sera enregistré uniquement après clic sur « Ajouter »."));
+    nom->setFocus();
 }
 
 

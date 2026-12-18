@@ -14,6 +14,7 @@
 #include <QGroupBox>
 #include <QString>
 #include "technicien.h"
+#include "cvanalyzer.h"
 
 /*
  * Widget de statistiques des techniciens (diagramme circulaire).
@@ -104,6 +105,9 @@ private:
     QPushButton *btnRechercher;
     QPushButton *btnExporterPDF;
 
+    QPushButton *btnCriteres;
+    QPushButton *btnUploadCV;
+
 
     // =========================
     // TABLE
@@ -149,6 +153,9 @@ private:
     void trierTechnicien();
     void exporterPDF();
     void ouvrirMaintenance();
+    void ouvrirCriteres();
+    void uploadCvAutomatique();
+    void preremplirDepuisCv(const cvanalyzer::CvInfo &info);
 
     void selectionnerTechnicien(int row, int column);
 

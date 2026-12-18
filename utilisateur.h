@@ -9,6 +9,8 @@ class Utilisateur
 private:
     int id;
     QString nom, prenom, tel, role, mdp, email;
+    QString questionSecrete;   // question choisie à l'inscription
+    QString reponseSecrete;    // réponse HACHEE (SHA-256), jamais en clair
 
 public:
     Utilisateur();
@@ -20,6 +22,8 @@ public:
     QString getRole() const;
     QString getMdp() const;
     QString getEmail() const;
+    QString getQuestionSecrete() const;
+    QString getReponseSecrete() const;
 
     void setId(int id);
     void setNom(const QString &nom);
@@ -28,6 +32,8 @@ public:
     void setRole(const QString &role);
     void setMdp(const QString &mdp);
     void setEmail(const QString &email);
+    void setQuestionSecrete(const QString &question);
+    void setReponseSecrete(const QString &reponseHachee);
 
     // ----- CRUD -----
     bool ajouter(QString *erreur = nullptr);

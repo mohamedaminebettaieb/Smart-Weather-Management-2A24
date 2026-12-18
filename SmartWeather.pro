@@ -11,6 +11,7 @@ SOURCES += \
     main.cpp \
     smartweatherwindow.cpp \
     stationwindow.cpp \
+    arduino.cpp \
     technicienne.cpp \
     weatherwisetest.cpp \
     connection.cpp \
@@ -23,13 +24,17 @@ SOURCES += \
     assistantwindow.cpp \
     qrcodegen.cpp \
     maintenance.cpp \
-    maintenancedialog.cpp
+    maintenancedialog.cpp \
+    recrutementcv.cpp \
+    cvcore.cpp \
+    cvanalyzer.cpp
 
 HEADERS += \
     gbureaux.h \
     gutilisateur.h \
     smartweatherwindow.h \
     stationwindow.h \
+    arduino.h \
     technicienne.h \
     weatherwisetest.h \
     connection.h \
@@ -42,4 +47,7 @@ HEADERS += \
     assistantwindow.h \
     qrcodegen.hpp \
     maintenance.h \
-    maintenancedialog.h
+    maintenancedialog.h \
+    recrutementcv.h \
+    cvcore.h \
+    cvanalyzer.h

@@ -8,6 +8,9 @@
 #include "assistantwindow.h"
 
 #include <QFrame>
+#include <QEvent>
+#include <QColor>
+#include <QGraphicsDropShadowEffect>
 #include <QHBoxLayout>
 #include <QLabel>
 #include <QList>
@@ -28,13 +31,15 @@ SmartWeatherWindow::SmartWeatherWindow(QWidget *parent)
     stationsButton(nullptr),
     techniciensButton(nullptr),
     usersButton(nullptr),
-    assistantButton(nullptr),
     stationWindow(new StationWindow),
     technicienneWindow(new Technicienne),
     bureauxWindow(new GBureaux),
     equipmentWindow(new WeatherWiseTest),
     usersWindow(new Gutilisateur),
-    assistantWindow(new AssistantWindow)
+    assistantWindow(new AssistantWindow),
+    assistantFloatingButton(nullptr),
+    assistantPanel(nullptr),
+    currentInterfaceName(QStringLiteral("Gestion des utilisateurs"))
 {
     setWindowTitle("SmartWeather");
     resize(1450, 850);
@@ -51,25 +56,63 @@ SmartWeatherWindow::SmartWeatherWindow(QWidget *parent)
 
     setCentralWidget(central);
 
+    central->installEventFilter(this);
+    assistantPanel = new QFrame(central);
+    assistantPanel->setObjectName(QStringLiteral("assistantFloatingPanel"));
+    assistantPanel->setStyleSheet(QStringLiteral(
+        "QWidget#assistantFloatingPanel { background:white; border:1px solid #D5E1EF; border-radius:14px; }"));
+    auto *panelLayout = new QVBoxLayout(assistantPanel);
+    panelLayout->setContentsMargins(1, 1, 1, 1);
+    panelLayout->addWidget(assistantWindow);
+    auto *shadow = new QGraphicsDropShadowEffect(assistantPanel);
+    shadow->setBlurRadius(24);
+    shadow->setOffset(0, 6);
+    shadow->setColor(QColor(15, 45, 80, 55));
+    assistantPanel->setGraphicsEffect(shadow);
+    assistantPanel->hide();
+    connect(assistantWindow, &AssistantWindow::closeRequested,
+            assistantPanel, &QWidget::hide);
+
+    assistantFloatingButton = new QPushButton(QStringLiteral("💬"), central);
+    assistantFloatingButton->setObjectName(QStringLiteral("assistantFloatingButton"));
+    assistantFloatingButton->setToolTip(tr("Ouvrir l'assistant SmartWeather"));
+    assistantFloatingButton->setCursor(Qt::PointingHandCursor);
+    assistantFloatingButton->setFixedSize(56, 56);
+    assistantFloatingButton->setStyleSheet(QStringLiteral(
+        "QPushButton#assistantFloatingButton { background:#246FD0; color:white; border:0; "
+        "border-radius:28px; font-size:22px; font-weight:bold; padding:0; }"
+        "QPushButton#assistantFloatingButton:hover { background:#195FB9; }"));
+    connect(assistantFloatingButton, &QPushButton::clicked, this, [this]() {
+        if (assistantPanel->isVisible())
+            assistantPanel->hide();
+        else
+            openAssistant();
+    });
+
     preparePage(stationWindow);
     preparePage(technicienneWindow);
     preparePage(bureauxWindow);
     preparePage(equipmentWindow);
     preparePage(usersWindow);
-    preparePage(assistantWindow);
 
     stack->addWidget(stationWindow);
     stack->addWidget(technicienneWindow);
     stack->addWidget(bureauxWindow);
     stack->addWidget(equipmentWindow);
     stack->addWidget(usersWindow);
-    stack->addWidget(assistantWindow);
 
     connect(technicienneWindow, &Technicienne::equipementsModifies,
             equipmentWindow, &WeatherWiseTest::reloadFromOracle);
 
     // Start on the login page and lock every other page
     showPage(usersWindow, usersButton);
+    assistantFloatingButton->move(central->width() - assistantFloatingButton->width() - 22,
+                                  central->height() - assistantFloatingButton->height() - 22);
+    assistantPanel->resize(420, 560);
+    assistantPanel->move(central->width() - assistantPanel->width() - 22,
+                         central->height() - assistantFloatingButton->height() - assistantPanel->height() - 36);
+    assistantPanel->raise();
+    assistantFloatingButton->raise();
 
     QFrame *sidebar = findChild<QFrame *>("mainSidebar");
     const QList<QPushButton *> navButtons =
@@ -78,6 +121,7 @@ SmartWeatherWindow::SmartWeatherWindow(QWidget *parent)
 
     for (QPushButton *button : navButtons)
         button->setEnabled(button == usersButton);
+    assistantFloatingButton->setEnabled(false);
 
     // Unlock the sidebar only when the login page reports a successful login
     connect(usersWindow, &Gutilisateur::loginSucceeded, this,
@@ -85,6 +129,7 @@ SmartWeatherWindow::SmartWeatherWindow(QWidget *parent)
             {
                 for (QPushButton *button : navButtons)
                     button->setEnabled(true);
+                assistantFloatingButton->setEnabled(true);
 
                 showPage(stationWindow, stationsButton);
             });
@@ -95,6 +140,8 @@ SmartWeatherWindow::SmartWeatherWindow(QWidget *parent)
             {
                 for (QPushButton *button : navButtons)
                     button->setEnabled(button == usersButton);
+                assistantFloatingButton->setEnabled(false);
+                assistantPanel->hide();
 
                 showPage(usersWindow, usersButton);
             });
@@ -103,6 +150,7 @@ SmartWeatherWindow::SmartWeatherWindow(QWidget *parent)
     // Mode développement : pas de connexion, tout le menu est débloqué
     for (QPushButton *button : navButtons)
         button->setEnabled(true);
+    assistantFloatingButton->setEnabled(true);
 
     showPage(equipmentWindow, equipmentButton);
 #endif
@@ -138,7 +186,6 @@ QFrame *SmartWeatherWindow::createSidebar()
     techniciensButton = createNavigationButton("Gestion des techniciens");
     stationsButton = createNavigationButton("Gestion des stations");
     usersButton = createNavigationButton("Gestion des utilisateurs");
-    assistantButton = createNavigationButton("Assistant IA");
 
     layout->addWidget(homeButton);
     layout->addWidget(bureauButton);
@@ -146,7 +193,6 @@ QFrame *SmartWeatherWindow::createSidebar()
     layout->addWidget(techniciensButton);
     layout->addWidget(stationsButton);
     layout->addWidget(usersButton);
-    layout->addWidget(assistantButton);
     layout->addStretch();
 
     connect(bureauButton, &QPushButton::clicked, this,
@@ -164,8 +210,6 @@ QFrame *SmartWeatherWindow::createSidebar()
     connect(usersButton, &QPushButton::clicked, this,
             [this]() { showPage(usersWindow, usersButton); });
 
-    connect(assistantButton, &QPushButton::clicked, this,
-            [this]() { showPage(assistantWindow, assistantButton); });
 
     sidebar->setStyleSheet(R"(
         #mainSidebar {
@@ -249,6 +293,43 @@ void SmartWeatherWindow::showPage(QWidget *page, QPushButton *activeButton)
 {
     stack->setCurrentWidget(page);
     updateActiveButton(activeButton);
+    if (page == stationWindow)
+        currentInterfaceName = tr("Gestion des stations");
+    else if (page == bureauxWindow)
+        currentInterfaceName = tr("Gestion des bureaux");
+    else if (page == equipmentWindow)
+        currentInterfaceName = tr("Gestion des équipements");
+    else if (page == technicienneWindow)
+        currentInterfaceName = tr("Gestion des techniciens");
+    else if (page == usersWindow)
+        currentInterfaceName = tr("Gestion des utilisateurs");
+    assistantWindow->setCurrentInterface(currentInterfaceName);
+}
+
+void SmartWeatherWindow::openAssistant()
+{
+    assistantWindow->setCurrentInterface(currentInterfaceName);
+    assistantPanel->show();
+    assistantPanel->raise();
+    assistantFloatingButton->raise();
+}
+
+bool SmartWeatherWindow::eventFilter(QObject *watched, QEvent *event)
+{
+    if (watched == centralWidget() && event->type() == QEvent::Resize && assistantFloatingButton) {
+        const int margin = 22;
+        const int panelWidth = qMin(420, qMax(300, centralWidget()->width() - 32));
+        const int panelHeight = qMin(560, qMax(360, centralWidget()->height() - 100));
+        assistantPanel->resize(panelWidth, panelHeight);
+        assistantPanel->move(centralWidget()->width() - panelWidth - margin,
+                             centralWidget()->height() - assistantFloatingButton->height() - panelHeight - 36);
+        assistantFloatingButton->move(centralWidget()->width() - assistantFloatingButton->width() - margin,
+                                      centralWidget()->height() - assistantFloatingButton->height() - margin);
+        if (assistantPanel->isVisible())
+            assistantPanel->raise();
+        assistantFloatingButton->raise();
+    }
+    return QMainWindow::eventFilter(watched, event);
 }
 
 void SmartWeatherWindow::updateActiveButton(QPushButton *activeButton)
@@ -259,7 +340,6 @@ void SmartWeatherWindow::updateActiveButton(QPushButton *activeButton)
         stationsButton,
         techniciensButton,
         usersButton,
-        assistantButton
     };
 
     for (QPushButton *button : buttons)

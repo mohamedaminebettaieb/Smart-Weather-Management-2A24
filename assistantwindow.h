@@ -2,12 +2,14 @@
 #define ASSISTANTWINDOW_H
 
 #include <QWidget>
+#include <QString>
 #include "oraclereadrepository.h"
 
 class OllamaClient;
 class QLineEdit;
 class QPushButton;
 class QTextEdit;
+class QLabel;
 
 class AssistantWindow : public QWidget
 {
@@ -15,6 +17,10 @@ class AssistantWindow : public QWidget
 
 public:
     explicit AssistantWindow(QWidget *parent = nullptr);
+    void setCurrentInterface(const QString &interfaceName);
+
+signals:
+    void closeRequested();
 
 private slots:
     void sendCurrentMessage();
@@ -25,6 +31,7 @@ private:
     QTextEdit *conversationView;
     QLineEdit *messageInput;
     QPushButton *sendButton;
+    QLabel *busyIndicator;
 
     void appendMessage(const QString &speaker, const QString &message);
 };

@@ -1,4 +1,3 @@
-
 #include "utilisateur.h"
 #include <QSqlQuery>
 #include <QSqlError>
@@ -16,6 +15,8 @@ QString Utilisateur::getTel() const { return tel; }
 QString Utilisateur::getRole() const { return role; }
 QString Utilisateur::getMdp() const { return mdp; }
 QString Utilisateur::getEmail() const { return email; }
+QString Utilisateur::getQuestionSecrete() const { return questionSecrete; }
+QString Utilisateur::getReponseSecrete() const { return reponseSecrete; }
 
 void Utilisateur::setId(int nouvelId) { id = nouvelId; }
 void Utilisateur::setNom(const QString &nouveauNom) { nom = nouveauNom; }
@@ -24,6 +25,8 @@ void Utilisateur::setTel(const QString &nouveauTel) { tel = nouveauTel; }
 void Utilisateur::setRole(const QString &nouveauRole) { role = nouveauRole; }
 void Utilisateur::setMdp(const QString &nouveauMdp) { mdp = nouveauMdp; }
 void Utilisateur::setEmail(const QString &nouvelEmail) { email = nouvelEmail; }
+void Utilisateur::setQuestionSecrete(const QString &question) { questionSecrete = question; }
+void Utilisateur::setReponseSecrete(const QString &reponseHachee) { reponseSecrete = reponseHachee; }
 
 // AJOUTER
 bool Utilisateur::ajouter(QString *erreur)
@@ -32,15 +35,20 @@ bool Utilisateur::ajouter(QString *erreur)
 
     q.prepare("INSERT INTO UTILISATEURS "
               "(ID_UTILISATEUR, NOM_UTILISATEUR, PRENOM_UTILISATEUR, "
-              "TEL_UTILISATEUR, MDP, EMAIL_UTILISATEUR) "
-              "VALUES (:id, :nom, :prenom, :tel, :mdp, :email)");
+              "TEL_UTILISATEUR, ROLE_UTILISATEUR, MDP, EMAIL_UTILISATEUR, "
+              "QUESTION_SECRETE, REPONSE_SECRETE) "
+              "VALUES (:id, :nom, :prenom, :tel, :role, :mdp, :email, "
+              ":question, :reponse)");
 
     q.bindValue(":id", id);
     q.bindValue(":nom", nom);
     q.bindValue(":prenom", prenom);
     q.bindValue(":tel", tel);
+    q.bindValue(":role", role);
     q.bindValue(":mdp", mdp);
     q.bindValue(":email", email);
+    q.bindValue(":question", questionSecrete);
+    q.bindValue(":reponse", reponseSecrete);
 
     if (!q.exec())
     {
@@ -60,16 +68,22 @@ bool Utilisateur::modifier(QString *erreur)
               "NOM_UTILISATEUR=:nom, "
               "PRENOM_UTILISATEUR=:prenom, "
               "TEL_UTILISATEUR=:tel, "
+              "ROLE_UTILISATEUR=:role, "
               "MDP=:mdp, "
-              "EMAIL_UTILISATEUR=:email "
+              "EMAIL_UTILISATEUR=:email, "
+              "QUESTION_SECRETE=:question, "
+              "REPONSE_SECRETE=:reponse "
               "WHERE ID_UTILISATEUR=:id");
 
     q.bindValue(":id", id);
     q.bindValue(":nom", nom);
     q.bindValue(":prenom", prenom);
     q.bindValue(":tel", tel);
+    q.bindValue(":role", role);
     q.bindValue(":mdp", mdp);
     q.bindValue(":email", email);
+    q.bindValue(":question", questionSecrete);
+    q.bindValue(":reponse", reponseSecrete);
 
     if (!q.exec())
     {
@@ -107,7 +121,8 @@ QList<Utilisateur> Utilisateur::afficher(QString *erreur)
 
     if (!q.exec("SELECT ID_UTILISATEUR, NOM_UTILISATEUR, "
                 "PRENOM_UTILISATEUR, TEL_UTILISATEUR, "
-                "MDP, EMAIL_UTILISATEUR "
+                "ROLE_UTILISATEUR, MDP, EMAIL_UTILISATEUR, "
+                "QUESTION_SECRETE, REPONSE_SECRETE "
                 "FROM UTILISATEURS "
                 "ORDER BY ID_UTILISATEUR"))
     {
@@ -123,11 +138,12 @@ QList<Utilisateur> Utilisateur::afficher(QString *erreur)
         u.setNom(q.value(1).toString());
         u.setPrenom(q.value(2).toString());
         u.setTel(q.value(3).toString());
-        // The supplied Oracle schema has no role column. Use least privilege
-        // for display/access checks until roles are represented in the schema.
-        u.setRole(QStringLiteral("Technicien"));
-        u.setMdp(q.value(4).toString());
-        u.setEmail(q.value(5).toString());
+        const QString role = q.value(4).toString().trimmed();
+        u.setRole(role.isEmpty() ? QStringLiteral("Technicien") : role);
+        u.setMdp(q.value(5).toString());
+        u.setEmail(q.value(6).toString());
+        u.setQuestionSecrete(q.value(7).toString().trimmed());
+        u.setReponseSecrete(q.value(8).toString().trimmed());
 
         liste.append(u);
     }

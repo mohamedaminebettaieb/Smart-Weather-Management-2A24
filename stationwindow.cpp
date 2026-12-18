@@ -1,4 +1,5 @@
 #include "stationwindow.h"
+#include "arduino.h"
 
 #include <QApplication>
 #include <QHBoxLayout>
@@ -30,6 +31,7 @@
 #include <QSqlQuery>
 #include <QSqlError>
 #include <QVariant>
+#include <QDebug>
 #include <QNetworkAccessManager>
 #include <QNetworkReply>
 #include <QNetworkRequest>
@@ -39,10 +41,7 @@
 #include <QJsonDocument>
 #include <QJsonObject>
 #include <QTimer>
-#include <QSerialPort>
-#include <QSerialPortInfo>
 #include <algorithm>
-#include <cmath>
 #include <functional>
 #include <memory>
 
@@ -270,9 +269,9 @@ StationWindow::StationWindow(QWidget *parent)
       geocodingDebounceTimer(nullptr),
       geocodingGeneration(0),
       lastGeocodingRequestMs(0),
-      temperatureSerialPort(new QSerialPort(this)),
-      temperatureTimeoutTimer(new QTimer(this)),
-      temperatureStatusLabel(nullptr)
+      arduino(new Arduino(this)),
+      temperatureStatusLabel(nullptr),
+      temperatureReadPending(false)
 {
     setWindowTitle(
         "SmartWeather - Gestion des stations"
@@ -1325,16 +1324,11 @@ QGroupBox *StationWindow::createActionBar()
         }
         );
 
-    temperatureTimeoutTimer->setSingleShot(true);
-    connect(temperatureTimeoutTimer, &QTimer::timeout, this, [this]() {
-        finishTemperatureRead("Lecture impossible : aucune température valide reçue du capteur.");
-    });
-    connect(temperatureSerialPort, &QSerialPort::readyRead,
-            this, &StationWindow::handleTemperatureSerialData);
-    connect(temperatureSerialPort, &QSerialPort::errorOccurred, this,
-            [this](QSerialPort::SerialPortError error) {
-        if (error != QSerialPort::NoError && temperatureSerialPort->isOpen())
-            finishTemperatureRead("Erreur de communication série : " + temperatureSerialPort->errorString());
+    connect(arduino, &Arduino::temperatureReceived,
+            this, &StationWindow::saveSensorTemperature);
+    connect(arduino, &Arduino::readFailed, this, [this](const QString &message) {
+        temperatureReadPending = false;
+        temperatureStatusLabel->setText(message);
     });
 
 
@@ -1343,92 +1337,36 @@ QGroupBox *StationWindow::createActionBar()
 
 void StationWindow::readSensorTemperature()
 {
-    if (temperatureSerialPort->isOpen()) {
+    if (temperatureReadPending) {
         temperatureStatusLabel->setText("Lecture du capteur en cours…");
         return;
     }
 
-    QString arduinoPort;
-    const QList<QSerialPortInfo> ports = QSerialPortInfo::availablePorts();
-    for (const QSerialPortInfo &info : ports) {
-        const QString identity = (info.portName() + QLatin1Char(' ') + info.description()
-                                  + QLatin1Char(' ') + info.manufacturer()).toLower();
-        const quint16 vendorId = info.hasVendorIdentifier() ? info.vendorIdentifier() : 0;
-        if (identity.contains("arduino") || identity.contains("ch340")
-            || identity.contains("usb serial") || identity.contains("ftdi")
-            || vendorId == 0x2341 || vendorId == 0x2A03
-            || vendorId == 0x1A86 || vendorId == 0x0403) {
-            arduinoPort = info.portName();
-            break;
-        }
-    }
-
-    if (ports.isEmpty()) {
-        temperatureStatusLabel->setText("Arduino non connecté");
-        return;
-    }
-    if (arduinoPort.isEmpty() && ports.size() == 1)
-        arduinoPort = ports.first().portName();
-    if (arduinoPort.isEmpty()) {
-        temperatureStatusLabel->setText("Arduino introuvable");
-        temperatureStatusLabel->setToolTip("Vérifiez la connexion USB et le pilote de l'Arduino.");
-        return;
-    }
-
-    temperatureSerialPort->setPortName(arduinoPort);
-    temperatureSerialPort->setBaudRate(QSerialPort::Baud9600);
-    temperatureSerialPort->setDataBits(QSerialPort::Data8);
-    temperatureSerialPort->setParity(QSerialPort::NoParity);
-    temperatureSerialPort->setStopBits(QSerialPort::OneStop);
-    temperatureSerialPort->setFlowControl(QSerialPort::NoFlowControl);
-    temperatureSerialBuffer.clear();
-
-    if (!temperatureSerialPort->open(QIODevice::ReadOnly)) {
-        temperatureStatusLabel->setText("Port indisponible : " + temperatureSerialPort->errorString());
-        return;
-    }
-
+    temperatureReadPending = true;
     temperatureStatusLabel->setText("Lecture en cours…");
-    temperatureTimeoutTimer->start(7000);
+    arduino->requestTemperature();
 }
 
-void StationWindow::handleTemperatureSerialData()
+void StationWindow::saveSensorTemperature(double temperatureC)
 {
-    temperatureSerialBuffer.append(QString::fromLatin1(temperatureSerialPort->readAll()));
-    if (temperatureSerialBuffer.size() > 4096)
-        temperatureSerialBuffer = temperatureSerialBuffer.right(1024);
+    temperatureReadPending = false;
 
-    int newline = -1;
-    while ((newline = temperatureSerialBuffer.indexOf(QLatin1Char('\n'))) >= 0) {
-        const QString line = temperatureSerialBuffer.left(newline).trimmed();
-        temperatureSerialBuffer.remove(0, newline + 1);
-        if (!line.startsWith(QStringLiteral("TEMP:"))) {
-            if (line == QStringLiteral("ERR:SENSOR")) {
-                finishTemperatureRead("Lecture invalide : vérifiez le capteur DHT11.");
-                return;
-            }
-            continue;
-        }
-
-        bool ok = false;
-        const double value = line.mid(5).trimmed().toDouble(&ok);
-        if (!ok || !std::isfinite(value) || value < 0.0 || value > 50.0) {
-            finishTemperatureRead("Valeur invalide reçue du capteur DHT11.");
-            return;
-        }
-        finishTemperatureRead(QString("Température : %1 °C")
-                                  .arg(value, 0, 'f', 1));
+    QSqlQuery query(QSqlDatabase::database());
+    if (!query.prepare("UPDATE STATIONS SET TEMPERATURE_STATION = ? "
+                       "WHERE ID_STATION = (SELECT MIN(ID_STATION) FROM STATIONS)")) {
+        temperatureStatusLabel->setText("Température lue, mais enregistrement impossible (colonne absente ?).");
+        qWarning() << "Préparation de l'enregistrement de température :" << query.lastError().text();
         return;
     }
-}
+    query.addBindValue(temperatureC);
+    if (!query.exec() || query.numRowsAffected() == 0) {
+        temperatureStatusLabel->setText("Température lue, mais non enregistrée dans STATIONS.");
+        qWarning() << "Enregistrement de température :" << query.lastError().text();
+        return;
+    }
 
-void StationWindow::finishTemperatureRead(const QString &message)
-{
-    temperatureTimeoutTimer->stop();
-    if (temperatureSerialPort->isOpen())
-        temperatureSerialPort->close();
-    temperatureSerialBuffer.clear();
-    temperatureStatusLabel->setText(message);
+    temperatureStatusLabel->setText(QString("Température : %1 °C (enregistrée)")
+                                        .arg(temperatureC, 0, 'f', 1));
 }
 
 

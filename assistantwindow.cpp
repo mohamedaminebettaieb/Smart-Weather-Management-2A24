@@ -15,7 +15,8 @@ AssistantWindow::AssistantWindow(QWidget *parent)
       client(new OllamaClient(this)),
       conversationView(new QTextEdit(this)),
       messageInput(new QLineEdit(this)),
-      sendButton(new QPushButton(tr("Envoyer"), this))
+      sendButton(new QPushButton(tr("Envoyer"), this)),
+      busyIndicator(new QLabel(tr("L'assistant prépare sa réponse…"), this))
 {
     client->setToolExecutor([this](const QString &operation, const QJsonObject &arguments) {
         return repository.execute(operation, arguments);
@@ -27,15 +28,23 @@ AssistantWindow::AssistantWindow(QWidget *parent)
 
     auto *header = new QFrame(this);
     header->setObjectName(QStringLiteral("assistantHeader"));
-    auto *headerLayout = new QVBoxLayout(header);
+    auto *headerLayout = new QHBoxLayout(header);
     headerLayout->setContentsMargins(28, 18, 28, 18);
     headerLayout->setSpacing(4);
-    auto *title = new QLabel(tr("Assistant intelligent"), header);
+    auto *title = new QLabel(tr("Assistant SmartWeather"), header);
     title->setObjectName(QStringLiteral("assistantTitle"));
     auto *subtitle = new QLabel(tr("Posez vos questions à l'assistant local SmartWeather"), header);
     subtitle->setObjectName(QStringLiteral("assistantSubtitle"));
-    headerLayout->addWidget(title);
-    headerLayout->addWidget(subtitle);
+    auto *headerText = new QVBoxLayout;
+    headerText->setSpacing(4);
+    headerText->addWidget(title);
+    headerText->addWidget(subtitle);
+    auto *closeButton = new QPushButton(QStringLiteral("×"), header);
+    closeButton->setObjectName(QStringLiteral("assistantCloseButton"));
+    closeButton->setFixedSize(32, 32);
+    closeButton->setCursor(Qt::PointingHandCursor);
+    headerLayout->addLayout(headerText, 1);
+    headerLayout->addWidget(closeButton, 0, Qt::AlignTop);
     pageLayout->addWidget(header);
 
     auto *body = new QWidget(this);
@@ -57,6 +66,10 @@ AssistantWindow::AssistantWindow(QWidget *parent)
     conversationView->setObjectName(QStringLiteral("conversationView"));
     conversationView->setPlaceholderText(tr("Les réponses de qwen3:4b apparaîtront ici."));
     chatLayout->addWidget(conversationView, 1);
+    busyIndicator->setObjectName(QStringLiteral("assistantBusyIndicator"));
+    busyIndicator->setStyleSheet(QStringLiteral("color:#64748B; font-size:12px;"));
+    busyIndicator->hide();
+    chatLayout->addWidget(busyIndicator);
 
     auto *inputLayout = new QHBoxLayout;
     inputLayout->setSpacing(10);
@@ -70,10 +83,12 @@ AssistantWindow::AssistantWindow(QWidget *parent)
     pageLayout->addWidget(body, 1);
 
     setStyleSheet(QStringLiteral(R"(
-        QWidget#assistantBody { background: #F4F7FB; }
+    QWidget#assistantBody { background: #F4F7FB; }
         QFrame#assistantHeader { background: #287ACB; }
         QLabel#assistantTitle { color: white; font-size: 24px; font-weight: bold; }
         QLabel#assistantSubtitle { color: #E5F1FF; font-size: 12px; }
+        QPushButton#assistantCloseButton { background:rgba(255,255,255,0.16); color:white; border:0; border-radius:16px; font-size:22px; }
+        QPushButton#assistantCloseButton:hover { background:rgba(255,255,255,0.3); }
         QFrame#chatCard { background: white; border: 1px solid #D5E1EF; border-radius: 9px; }
         QLabel#chatTitle { color: #173B6C; font-size: 15px; font-weight: bold; }
         QTextEdit#conversationView {
@@ -94,21 +109,25 @@ AssistantWindow::AssistantWindow(QWidget *parent)
     )"));
 
     connect(sendButton, &QPushButton::clicked, this, &AssistantWindow::sendCurrentMessage);
+    connect(closeButton, &QPushButton::clicked, this, &AssistantWindow::closeRequested);
     connect(messageInput, &QLineEdit::returnPressed, this, &AssistantWindow::sendCurrentMessage);
     connect(client, &OllamaClient::requestStarted, this, [this]() {
         sendButton->setEnabled(false);
         messageInput->setEnabled(false);
+        busyIndicator->show();
     });
     connect(client, &OllamaClient::responseReceived, this, [this](const QString &response) {
         appendMessage(tr("Assistant"), response);
         sendButton->setEnabled(true);
         messageInput->setEnabled(true);
+        busyIndicator->hide();
         messageInput->setFocus();
     });
     connect(client, &OllamaClient::errorOccurred, this, [this](const QString &error) {
         appendMessage(tr("Erreur"), error);
         sendButton->setEnabled(true);
         messageInput->setEnabled(true);
+        busyIndicator->hide();
         messageInput->setFocus();
     });
 
@@ -125,6 +144,11 @@ void AssistantWindow::sendCurrentMessage()
     appendMessage(tr("Vous"), message);
     messageInput->clear();
     client->sendMessage(message);
+}
+
+void AssistantWindow::setCurrentInterface(const QString &interfaceName)
+{
+    client->setCurrentInterface(interfaceName);
 }
 
 void AssistantWindow::appendMessage(const QString &speaker, const QString &message)

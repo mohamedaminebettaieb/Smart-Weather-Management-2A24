@@ -634,16 +634,20 @@ QWidget *GBureaux::buildTableCard()
 
 void GBureaux::refreshTable()
 {
-    // 1) recherche : uniquement par ID ou par statut
+    // 1) Recherche multi-champs, conservant les critères ID et statut existants.
     const QString q = m_search->text().trimmed();
     QVector<Bureau> list;
     for (int i = 0; i < m_bureaux.size(); ++i) {
         const Bureau &b = m_bureaux.at(i);
         const QString statut = b.actif ? "Actif" : "Inactif";
+        const QString date = b.dateOuverture.toString("dd/MM/yyyy");
         // "actif" ne correspond qu'aux actifs ("Inactif" ne commence pas par "actif")
         if (q.isEmpty()
             || QString::number(b.id).contains(q)
-            || statut.startsWith(q, Qt::CaseInsensitive))
+            || statut.startsWith(q, Qt::CaseInsensitive)
+            || b.localisation.contains(q, Qt::CaseInsensitive)
+            || date.contains(q, Qt::CaseInsensitive)
+            || b.utilisateur.contains(q, Qt::CaseInsensitive))
             list.append(b);
     }
 
