@@ -8,6 +8,11 @@
 #include "assistantwindow.h"
 
 #include <QFrame>
+#include <QDebug>
+#include <QSerialPort>
+#include <QSqlError>
+#include <QSqlQuery>
+#include <QStringList>
 #include <QEvent>
 #include <QColor>
 #include <QGraphicsDropShadowEffect>
@@ -39,7 +44,10 @@ SmartWeatherWindow::SmartWeatherWindow(QWidget *parent)
     assistantWindow(new AssistantWindow),
     assistantFloatingButton(nullptr),
     assistantPanel(nullptr),
-    currentInterfaceName(QStringLiteral("Gestion des utilisateurs"))
+    currentInterfaceName(QStringLiteral("Gestion des utilisateurs")),
+    lblArduinoEtat(nullptr),
+    lblArduinoId(nullptr),
+    lblArduinoResultat(nullptr)
 {
     setWindowTitle("SmartWeather");
     resize(1450, 850);
@@ -154,6 +162,11 @@ SmartWeatherWindow::SmartWeatherWindow(QWidget *parent)
 
     showPage(equipmentWindow, equipmentButton);
 #endif
+
+    // Connexion du clavier Arduino
+    connect(arduinoKeypad.getserial(), &QSerialPort::readyRead, this,
+            [this]() { lireArduino(); });
+    connecterArduino();
 }
 
 QFrame *SmartWeatherWindow::createSidebar()
@@ -194,6 +207,7 @@ QFrame *SmartWeatherWindow::createSidebar()
     layout->addWidget(stationsButton);
     layout->addWidget(usersButton);
     layout->addStretch();
+    layout->addWidget(createArduinoPanel(sidebar));
 
     connect(bureauButton, &QPushButton::clicked, this,
             [this]() { showPage(bureauxWindow, bureauButton); });
@@ -352,4 +366,245 @@ void SmartWeatherWindow::updateActiveButton(QPushButton *activeButton)
         button->style()->polish(button);
         button->update();
     }
+}
+//
+// Protocole serie (9600 bauds, une ligne = un message termine par '\n') :
+//   Arduino -> Qt :  "KEY:5"      chiffre tape sur le clavier
+//                    "CLR"        saisie effacee (touche *)
+//                    "ID:123"     saisie validee (touche #)
+//   Qt -> Arduino :  "MSG:ligne1|ligne2"   texte a afficher sur le LCD
+
+namespace {
+
+// Le LCD HD44780 ne gere pas les accents : on les retire, on limite a 16 caracteres.
+QString pourLcd(const QString &texte)
+{
+    QString propre;
+    const QString decompose = texte.normalized(QString::NormalizationForm_D);
+    for (const QChar &ch : decompose) {
+        if (ch.category() == QChar::Mark_NonSpacing)
+            continue;                                   // accent isole
+        if (ch == QChar('|') || ch == QChar('\n') || ch == QChar('\r'))
+            propre += ' ';
+        else if (ch.unicode() >= 32 && ch.unicode() < 127)
+            propre += ch;
+        else
+            propre += '?';
+    }
+    return propre.left(16);
+}
+
+}
+
+QFrame *SmartWeatherWindow::createArduinoPanel(QWidget *parent)
+{
+    QFrame *panel = new QFrame(parent);
+    panel->setObjectName("arduinoPanel");
+
+    QVBoxLayout *layout = new QVBoxLayout(panel);
+    layout->setContentsMargins(12, 10, 12, 10);
+    layout->setSpacing(4);
+
+    QLabel *titre = new QLabel("Technicien", panel);
+    titre->setObjectName("arduinoTitle");
+
+    lblArduinoEtat = new QLabel("Arduino : non connecte", panel);
+    lblArduinoEtat->setObjectName("arduinoState");
+
+    lblArduinoId = new QLabel("ID saisi : -", panel);
+    lblArduinoId->setObjectName("arduinoId");
+
+    lblArduinoResultat = new QLabel("En attente de saisie...", panel);
+    lblArduinoResultat->setObjectName("arduinoResult");
+    lblArduinoResultat->setWordWrap(true);
+
+    QPushButton *reconnecter = new QPushButton("Reconnecter", panel);
+    reconnecter->setObjectName("arduinoButton");
+    reconnecter->setCursor(Qt::PointingHandCursor);
+    connect(reconnecter, &QPushButton::clicked, this, [this]() { connecterArduino(); });
+
+    layout->addWidget(titre);
+    layout->addWidget(lblArduinoEtat);
+    layout->addWidget(lblArduinoId);
+    layout->addWidget(lblArduinoResultat);
+    layout->addWidget(reconnecter);
+
+    panel->setStyleSheet(R"(
+        #arduinoPanel {
+            background: #0F3560;
+            border-radius: 8px;
+        }
+        #arduinoTitle {
+            color: #FFD21F;
+            font-weight: bold;
+            font-size: 13px;
+            background: transparent;
+        }
+        #arduinoState, #arduinoId, #arduinoResult {
+            color: white;
+            font-size: 12px;
+            background: transparent;
+        }
+        #arduinoId {
+            font-size: 16px;
+            font-weight: bold;
+        }
+        QPushButton#arduinoButton {
+            min-height: 26px;
+            border: 1px solid rgba(255, 255, 255, 0.5);
+            border-radius: 5px;
+            color: white;
+            background: transparent;
+        }
+        QPushButton#arduinoButton:hover {
+            background: #2468B4;
+        }
+    )");
+
+    return panel;
+}
+
+void SmartWeatherWindow::connecterArduino()
+{
+    arduinoKeypad.close_arduino();
+    serialBuffer.clear();
+    saisieId.clear();
+    lblArduinoId->setText("ID saisi : -");
+
+    switch (arduinoKeypad.connect_arduino()) {
+    case 0:
+        lblArduinoEtat->setText("Arduino : connecte (" + arduinoKeypad.getarduino_port_name() + ")");
+        lblArduinoEtat->setStyleSheet("color: #7CFC9A;");
+        break;
+    case 1:
+        lblArduinoEtat->setText("Arduino : port " + arduinoKeypad.getarduino_port_name()
+                                + " occupe (fermez le moniteur serie de l'IDE Arduino)");
+        lblArduinoEtat->setStyleSheet("color: #FFB347;");
+        lblArduinoEtat->setWordWrap(true);
+        break;
+    default:
+        lblArduinoEtat->setText("Arduino : carte introuvable (branchez le cable USB)");
+        lblArduinoEtat->setStyleSheet("color: #FF7B7B;");
+        lblArduinoEtat->setWordWrap(true);
+        break;
+    }
+}
+
+void SmartWeatherWindow::lireArduino()
+{
+    serialBuffer.append(arduinoKeypad.read_from_arduino());
+
+    // Un message complet se termine par '\n' ; un message coupe attend la suite.
+    int fin;
+    while ((fin = serialBuffer.indexOf('\n')) != -1) {
+        const QString ligne = QString::fromUtf8(serialBuffer.left(fin)).trimmed();
+        serialBuffer.remove(0, fin + 1);
+
+        if (!ligne.isEmpty())
+            traiterLigneArduino(ligne);
+    }
+}
+
+void SmartWeatherWindow::traiterLigneArduino(const QString &ligne)
+{
+    if (ligne.startsWith("KEY:")) {
+        saisieId += ligne.mid(4).left(1);
+        lblArduinoId->setText("ID saisi : " + saisieId);
+    }
+    else if (ligne == "CLR") {
+        saisieId.clear();
+        lblArduinoId->setText("ID saisi : -");
+        lblArduinoResultat->setStyleSheet("");
+        lblArduinoResultat->setText("En attente de saisie...");
+    }
+    else if (ligne.startsWith("ID:")) {
+        saisieId = ligne.mid(3).trimmed();
+        lblArduinoId->setText("ID saisi : " + saisieId);
+        verifierTechnicien(saisieId);
+    }
+    // "READY" (demarrage de la carte) et toute autre ligne : ignorees
+}
+
+void SmartWeatherWindow::verifierTechnicien(const QString &idSaisi)
+{
+    // ID_TECHNICIEN est un VARCHAR2 enregistre sans zeros devant ("7", pas "007")
+    QString id = idSaisi;
+    bool numerique = false;
+    const qlonglong valeur = idSaisi.toLongLong(&numerique);
+    if (numerique)
+        id = QString::number(valeur);
+
+    // 1) le technicien existe-t-il ? quel est son statut ?
+    QSqlQuery q;
+    q.prepare("SELECT STATUT_TECHNICIEN FROM TECHNICIENS WHERE ID_TECHNICIEN = :id");
+    q.bindValue(":id", id);
+
+    if (!q.exec()) {
+        qDebug() << "Arduino - requete technicien :" << q.lastError().text();
+        afficherResultat("Erreur base", "de donnees", "#FF7B7B");
+        return;
+    }
+
+    if (!q.next()) {
+        afficherResultat("Technicien", "n'existe pas", "#FF7B7B");
+        return;
+    }
+
+    const QString statut = q.value(0).toString().trimmed();
+
+    // 2) technicien inactif
+    if (statut.compare("Actif", Qt::CaseInsensitive) != 0) {
+        afficherResultat("Technicien", "inactif", "#FFB347");
+        return;
+    }
+
+    // 3) technicien actif : a-t-il un equipement "En maintenance" (table MAINTENIR) ?
+    QSqlQuery qe;
+    qe.prepare("SELECT E.TYPE_EQUIPEMENT "
+               "FROM EQUIPEMENTS E "
+               "JOIN MAINTENIR M ON M.ID_EQUIPEMENT = E.ID_EQUIPEMENT "
+               "WHERE M.ID_TECHNICIEN = :id "
+               "AND UPPER(TRIM(E.STATUT_EQUIPEMENT)) = 'EN MAINTENANCE' "
+               "ORDER BY E.ID_EQUIPEMENT");
+    qe.bindValue(":id", id);
+
+    if (!qe.exec()) {
+        qDebug() << "Arduino - requete equipements :" << qe.lastError().text();
+        afficherResultat("Erreur base", "de donnees", "#FF7B7B");
+        return;
+    }
+
+    QStringList types;
+    while (qe.next())
+        types << qe.value(0).toString().trimmed();
+
+    if (types.isEmpty()) {
+        afficherResultat("Technicien sans", "equipement", "#7CFC9A");
+        return;
+    }
+
+    // Plusieurs equipements : le LCD n'a que 16 colonnes -> premier type + "(+N)"
+    QString ligne2 = types.first();
+    if (types.size() > 1) {
+        const QString suffixe = QString(" (+%1)").arg(types.size() - 1);
+        ligne2 = ligne2.left(16 - suffixe.size()) + suffixe;
+    }
+    afficherResultat("En maintenance:", ligne2, "#7CFC9A");
+}
+
+void SmartWeatherWindow::afficherResultat(const QString &ligne1, const QString &ligne2,
+                                          const QString &couleur)
+{
+    // Interface Qt
+    lblArduinoResultat->setStyleSheet("color: " + couleur + "; font-weight: bold;");
+    lblArduinoResultat->setText(ligne1 + "\n" + ligne2);
+
+    // Afficheur LCD
+    envoyerVersLcd(ligne1, ligne2);
+}
+
+void SmartWeatherWindow::envoyerVersLcd(const QString &ligne1, const QString &ligne2)
+{
+    const QString message = "MSG:" + pourLcd(ligne1) + "|" + pourLcd(ligne2) + "\n";
+    arduinoKeypad.write_to_arduino(message.toUtf8());
 }

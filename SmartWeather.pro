@@ -12,6 +12,7 @@ SOURCES += \
     smartweatherwindow.cpp \
     stationwindow.cpp \
     arduino.cpp \
+    arduino_keypad.cpp \
     technicienne.cpp \
     weatherwisetest.cpp \
     connection.cpp \
@@ -35,6 +36,7 @@ HEADERS += \
     smartweatherwindow.h \
     stationwindow.h \
     arduino.h \
+    arduino_keypad.h \
     technicienne.h \
     weatherwisetest.h \
     connection.h \
