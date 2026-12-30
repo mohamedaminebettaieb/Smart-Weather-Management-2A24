@@ -551,9 +551,12 @@ QWidget *Technicienne::setupActionBar()
 {
     QGroupBox *box = new QGroupBox(QString::fromUtf8("⚡   Actions"));
 
-    QHBoxLayout *layout = new QHBoxLayout(box);
-    layout->setContentsMargins(20, 22, 20, 14);
+    QVBoxLayout *lignes = new QVBoxLayout(box);
+    lignes->setContentsMargins(20, 22, 20, 14);
+    lignes->setSpacing(8);
+    QHBoxLayout *layout = new QHBoxLayout;
     layout->setSpacing(10);
+    lignes->addLayout(layout);
 
     btnAjouter = new QPushButton("+  Ajouter");
     btnAjouter->setObjectName("primaryButton");
@@ -594,6 +597,24 @@ QWidget *Technicienne::setupActionBar()
     layout->addWidget(btnTrier);
     layout->addWidget(btnExporterPDF);
 
+    // Deuxieme ligne : maintenance, recrutement et CV
+    QPushButton *maintenanceButton = new QPushButton(QString::fromUtf8("🔧  Équipements en maintenance"));
+    maintenanceButton->setObjectName("primaryButton");
+    btnCriteres = new QPushButton(QString::fromUtf8("📋  Critères de recrutement"));
+    btnUploadCV = new QPushButton(QString::fromUtf8("📄  Analyser un CV"));
+    btnUploadCV->setObjectName("primaryButton");
+    QHBoxLayout *outils = new QHBoxLayout;
+    outils->setSpacing(10);
+    outils->addWidget(maintenanceButton);
+    outils->addWidget(btnCriteres);
+    outils->addWidget(btnUploadCV);
+    outils->addStretch();
+    lignes->addLayout(outils);
+    connect(maintenanceButton, &QPushButton::clicked,
+            this, &Technicienne::ouvrirMaintenance);
+    connect(btnCriteres, &QPushButton::clicked, this, &Technicienne::ouvrirCriteres);
+    connect(btnUploadCV, &QPushButton::clicked, this, &Technicienne::uploadCvAutomatique);
+
     connect(btnAjouter, &QPushButton::clicked,
             this, [this]() { ajouterTechnicien(); });
     connect(btnModifier, &QPushButton::clicked,
@@ -629,21 +650,7 @@ QGroupBox *Technicienne::setupTable()
     QLabel *instruction = new QLabel(
         "Sélectionnez une ligne pour modifier les informations");
     instruction->setStyleSheet("color: #7B8CA5; font-size: 11px;");
-    QPushButton *maintenanceButton = new QPushButton(QString::fromUtf8("🔧  Équipements en maintenance"));
-    maintenanceButton->setObjectName("primaryButton");
-    QHBoxLayout *tableHeading = new QHBoxLayout;
-    tableHeading->addWidget(instruction, 1);
-    tableHeading->addWidget(maintenanceButton);
-    layout->addLayout(tableHeading);
-    connect(maintenanceButton, &QPushButton::clicked,
-            this, &Technicienne::ouvrirMaintenance);
-    btnCriteres = new QPushButton(QString::fromUtf8("📋  Critères de recrutement"));
-    btnUploadCV = new QPushButton(QString::fromUtf8("📄  Analyser un CV"));
-    btnUploadCV->setObjectName("primaryButton");
-    tableHeading->addWidget(btnCriteres);
-    tableHeading->addWidget(btnUploadCV);
-    connect(btnCriteres, &QPushButton::clicked, this, &Technicienne::ouvrirCriteres);
-    connect(btnUploadCV, &QPushButton::clicked, this, &Technicienne::uploadCvAutomatique);
+    layout->addWidget(instruction);
 
     table = new QTableWidget;
     table->setColumnCount(NB_COLONNES);

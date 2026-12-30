@@ -938,126 +938,27 @@ QGroupBox *StationWindow::createStationForm()
     // Placement
     // ========================================================
 
-    layout->addWidget(
-        idLabel,
-        0,
-        0
-        );
+    // Trois paires libelle/champ par ligne : la fiche reste basse
+    QLabel *libelles[] = { idLabel, nomLabel, localisationLabel,
+                           latitudeLabel, longitudeLabel, dateLabel,
+                           typeLabel, etatLabel, bureauLabel };
+    QWidget *champs[] = { idEdit, nomEdit, localisationEdit,
+                          latitudeEdit, longitudeEdit, dateInstallationEdit,
+                          typeCombo, etatCombo, comboBoxBureau };
+    for (int i = 0; i < 9; ++i)
+    {
+        layout->addWidget(libelles[i], i / 3, (i % 3) * 2);
+        layout->addWidget(champs[i], i / 3, (i % 3) * 2 + 1);
+    }
 
-    layout->addWidget(
-        idEdit,
-        0,
-        1
-        );
+    layout->addWidget(recommendBureauButton, 3, 0, 1, 2);
+    layout->addWidget(osmAttributionLabel, 3, 4, 1, 2);
+    layout->addWidget(bureauRecommendationLabel, 4, 0, 1, 6);
+    layout->addWidget(geocodingStatusLabel, 5, 0, 1, 6);
 
-
-    layout->addWidget(
-        nomLabel,
-        0,
-        2
-        );
-
-    layout->addWidget(
-        nomEdit,
-        0,
-        3
-        );
-
-
-    layout->addWidget(
-        localisationLabel,
-        1,
-        0
-        );
-
-    layout->addWidget(
-        localisationEdit,
-        1,
-        1
-        );
-
-
-    layout->addWidget(
-        latitudeLabel,
-        1,
-        2
-        );
-
-    layout->addWidget(
-        latitudeEdit,
-        1,
-        3
-        );
-
-
-    layout->addWidget(
-        longitudeLabel,
-        2,
-        0
-        );
-
-    layout->addWidget(
-        longitudeEdit,
-        2,
-        1
-        );
-
-
-    layout->addWidget(
-        dateLabel,
-        2,
-        2
-        );
-
-    layout->addWidget(
-        dateInstallationEdit,
-        2,
-        3
-        );
-
-
-    layout->addWidget(
-        typeLabel,
-        3,
-        0
-        );
-
-    layout->addWidget(
-        typeCombo,
-        3,
-        1
-        );
-
-
-    layout->addWidget(
-        etatLabel,
-        3,
-        2
-        );
-
-    layout->addWidget(
-        etatCombo,
-        3,
-        3
-        );
-
-    layout->addWidget(bureauLabel, 4, 0);
-    layout->addWidget(comboBoxBureau, 4, 1, 1, 2);
-    layout->addWidget(recommendBureauButton, 4, 3);
-    layout->addWidget(bureauRecommendationLabel, 5, 1, 1, 3);
-    layout->addWidget(osmAttributionLabel, 6, 1, 1, 3);
-    layout->addWidget(geocodingStatusLabel, 7, 1, 1, 3);
-
-
-    layout->setColumnStretch(
-        1,
-        1
-        );
-
-    layout->setColumnStretch(
-        3,
-        2
-        );
+    layout->setColumnStretch(1, 1);
+    layout->setColumnStretch(3, 1);
+    layout->setColumnStretch(5, 1);
 
 
     return box;

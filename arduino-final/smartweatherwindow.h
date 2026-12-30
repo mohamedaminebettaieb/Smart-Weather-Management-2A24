@@ -2,7 +2,9 @@
 #define SMARTWEATHERWINDOW_H
 
 #include <QMainWindow>
+#include <QByteArray>
 #include <QString>
+#include "arduino_keypad.h"
 
 class QPushButton;
 class QFrame;
@@ -18,6 +20,7 @@ class QEvent;
 class RfidArduino;
 class QLabel;
 class QTimer;
+class DashboardPage;
 
 class SmartWeatherWindow : public QMainWindow
 {
@@ -32,6 +35,15 @@ private:
     void updateActiveButton(QPushButton *activeButton);
     void openAssistant();
     void afficherBadge(const QString &texte, const QString &couleurFond);
+
+    // Keypad 4x4 + LCD 16x2 (verification d'un technicien par son ID)
+    QFrame *createArduinoPanel(QWidget *parent);
+    void connecterArduino(const QString &port);
+    void lireArduino();
+    void traiterLigneArduino(const QString &ligne);
+    void verifierTechnicien(const QString &idSaisi);
+    void afficherResultat(const QString &ligne1, const QString &ligne2, const QString &couleur);
+    void envoyerVersLcd(const QString &ligne1, const QString &ligne2);
     bool eventFilter(QObject *watched, QEvent *event) override;
 
     QStackedWidget *stack;
@@ -52,6 +64,15 @@ private:
     RfidArduino *rfid;
     QLabel *badgeLabel;
     QTimer *badgeTimer;
+    DashboardPage *dashboardPage;
+    QPushButton *accueilButton;
+
+    ArduinoKeypad arduinoKeypad;
+    QByteArray serialBuffer;
+    QString saisieId;
+    QLabel *lblArduinoEtat;
+    QLabel *lblArduinoId;
+    QLabel *lblArduinoResultat;
 };
 
 #endif // SMARTWEATHERWINDOW_H

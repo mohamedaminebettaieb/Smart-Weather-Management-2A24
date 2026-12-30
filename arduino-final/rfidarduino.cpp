@@ -5,6 +5,21 @@
 #include <QSqlError>
 #include <QRegularExpression>
 #include <QDebug>
+#include <QElapsedTimer>
+
+namespace {
+double s_derniereTemp = 0.0;
+bool s_tempValide = false;
+QElapsedTimer s_tempHeure;
+}
+
+bool RfidArduino::derniereTemperature(double &temperatureC)
+{
+    if (!s_tempValide || s_tempHeure.elapsed() > 8000)
+        return false;
+    temperatureC = s_derniereTemp;
+    return true;
+}
 
 RfidArduino::RfidArduino(QObject *parent)
     : QObject(parent)
@@ -81,6 +96,18 @@ void RfidArduino::onReadyRead()
     while ((pos = m_buffer.indexOf('\n')) != -1) {
         QString uid = QString::fromUtf8(m_buffer.left(pos)).trimmed().toUpper();
         m_buffer.remove(0, pos + 1);
+
+        // Plan B : la carte envoie aussi "TEMP:23.5" toutes les 2 s
+        if (uid.startsWith("TEMP:")) {
+            bool ok = false;
+            const double t = uid.mid(5).toDouble(&ok);
+            if (ok) {
+                s_derniereTemp = t;
+                s_tempHeure.start();
+                s_tempValide = true;
+            }
+            continue;
+        }
 
         // On ne garde que des UID valides (hexadecimal, 8 a 20 caracteres)
         static const QRegularExpression regexUid("^[0-9A-F]{8,20}$");

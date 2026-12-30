@@ -8,8 +8,8 @@
 class OllamaClient;
 class QLineEdit;
 class QPushButton;
-class QTextEdit;
-class QLabel;
+class QScrollArea;
+class QVBoxLayout;
 
 class AssistantWindow : public QWidget
 {
@@ -28,12 +28,14 @@ private slots:
 private:
     OllamaClient *client;
     OracleReadRepository repository;
-    QTextEdit *conversationView;
+    QScrollArea *conversationView;
+    QVBoxLayout *messagesLayout;
     QLineEdit *messageInput;
     QPushButton *sendButton;
-    QLabel *busyIndicator;
+    QWidget *busyIndicator;
 
     void appendMessage(const QString &speaker, const QString &message);
+    void setBusy(bool busy);
 };
 
 #endif // ASSISTANTWINDOW_H

@@ -12,7 +12,13 @@ SOURCES += \
     smartweatherwindow.cpp \
     stationwindow.cpp \
     arduino.cpp \
+    arduino_keypad.cpp \
+    portsarduino.cpp \
     rfidarduino.cpp \
+    dashboardpage.cpp \
+    weatherwidgets.cpp \
+    habillage.cpp \
+    identite.cpp \
     technicienne.cpp \
     weatherwisetest.cpp \
     connection.cpp \
@@ -36,7 +42,13 @@ HEADERS += \
     smartweatherwindow.h \
     stationwindow.h \
     arduino.h \
+    arduino_keypad.h \
+    portsarduino.h \
     rfidarduino.h \
+    dashboardpage.h \
+    weatherwidgets.h \
+    habillage.h \
+    identite.h \
     technicienne.h \
     weatherwisetest.h \
     connection.h \
@@ -53,3 +65,6 @@ HEADERS += \
     recrutementcv.h \
     cvcore.h \
     cvanalyzer.h
+
+# Photo de fond de la connexion (degrade de secours si elle manque)
+exists($$PWD/../graphique/ciel.jpg): RESOURCES += login.qrc

@@ -15,6 +15,7 @@
 #include <QDir>
 #include <QCryptographicHash>
 #include <QTimer>
+#include <QGraphicsDropShadowEffect>
 #include <algorithm>
 
 // Compte de démonstration (sans base de données) : 1 = actif, 0 = désactivé.
@@ -156,11 +157,11 @@ void Gutilisateur::construireInterface()
     // ---------- EN-TETE ----------
     QFrame *entete = new QFrame();
     entete->setObjectName("entete");
-    entete->setFixedHeight(72);
+    entete->setFixedHeight(84);
 
     QHBoxLayout *le = new QHBoxLayout(entete);
-    le->setContentsMargins(30, 10, 30, 10);
-    le->setSpacing(18);
+    le->setContentsMargins(24, 14, 24, 10);
+    le->setSpacing(10);
 
     QVBoxLayout *textes = new QVBoxLayout();
     titre = new QLabel("Gestion des utilisateurs");
@@ -206,8 +207,8 @@ void Gutilisateur::construireInterface()
     corps->setObjectName("corps");
 
     QVBoxLayout *lc = new QVBoxLayout(corps);
-    lc->setContentsMargins(20, 12, 20, 12);
-    lc->setSpacing(10);
+    lc->setContentsMargins(24, 6, 24, 16);
+    lc->setSpacing(14);
 
 
     // ========================================================
@@ -407,7 +408,8 @@ void Gutilisateur::construireInterface()
     table->setShowGrid(false);
     table->setFocusPolicy(Qt::NoFocus);
     table->horizontalHeader()->setSectionResizeMode(QHeaderView::Stretch);
-    table->verticalHeader()->setDefaultSectionSize(36);
+    table->verticalHeader()->setDefaultSectionSize(44);
+    table->verticalHeader()->setVisible(false);
 
     labelNombre = new QLabel("0 utilisateur(s) trouvé(s)");
     labelNombre->setObjectName("petit");
@@ -425,7 +427,7 @@ void Gutilisateur::construireInterface()
 
     // Carte statistiques (donut à gauche, légende à droite)
     QFrame *carteStats = new QFrame();
-    carteStats->setObjectName("carte");
+    carteStats->setObjectName("carteStats");
     carteStats->setFixedWidth(430);
 
     QVBoxLayout *ls = new QVBoxLayout(carteStats);
@@ -452,7 +454,7 @@ void Gutilisateur::construireInterface()
 
     // Carte activité récente
     QFrame *carteActivite = new QFrame();
-    carteActivite->setObjectName("carte");
+    carteActivite->setObjectName("carteNuit");
     carteActivite->setFixedWidth(430);
 
     QVBoxLayout *la = new QVBoxLayout(carteActivite);
@@ -503,6 +505,17 @@ void Gutilisateur::construireInterface()
     // STYLE
     // ========================================================
 
+    // Ombres legeres sous les cartes
+    const QList<QFrame *> cartes = { carteForm, barre, carteListe, carteStats, carteActivite };
+    for (QFrame *c : cartes)
+    {
+        QGraphicsDropShadowEffect *ombre = new QGraphicsDropShadowEffect(c);
+        ombre->setBlurRadius(28);
+        ombre->setOffset(0, 6);
+        ombre->setColor(QColor(27, 42, 65, 28));
+        c->setGraphicsEffect(ombre);
+    }
+
     centralWidget->setStyleSheet(
         // Menu
         "QFrame#menu { background: #1B488C; }"
@@ -514,46 +527,55 @@ void Gutilisateur::construireInterface()
         "QFrame#menu QPushButton:checked { background: #2F7BD3; font-weight: bold; }"
 
         // En-tête
-        "QFrame#entete { background: #2F7BD3; }"
-        "QLabel#titrePage { color: white; font-size: 22px; font-weight: bold; }"
-        "QLabel#sousTitre { color: #DCEBFF; font-size: 12px; }"
-        "QLabel#enteteInfo { color: white; font-size: 13px; font-weight: bold; }"
-        "QPushButton#btnDeconnexion { background: rgba(255,255,255,40); color: white;"
-        "border: 1px solid rgba(255,255,255,140); border-radius: 6px; padding: 7px 14px; }"
-        "QPushButton#btnDeconnexion:hover { background: rgba(255,255,255,80); }"
+        "QFrame#entete { background: #FFFFFF; }"
+        "QLabel#titrePage { color: #1B2A41; font-size: 24px; font-weight: bold; }"
+        "QLabel#sousTitre { color: #8A99AD; font-size: 12px; }"
+        "QLabel#enteteInfo { color: #1B2A41; font-size: 12px; background: #F5F8FA;"
+        "border-radius: 14px; padding: 9px 14px; }"
+        "QPushButton#btnDeconnexion { background: #FFF1E6; color: #D9661A;"
+        "border: none; border-radius: 14px; padding: 9px 16px; font-weight: bold; }"
+        "QPushButton#btnDeconnexion:hover { background: #FFE3CC; }"
+        "QPushButton#btnDeconnexion:pressed { background: #FFD3AD; }"
 
         // Corps et cartes
-        "QFrame#corps { background: #F1F5FB; }"
-        "QFrame#carte { background: white; border: 1px solid #E5EAF3; border-radius: 10px; }"
-        "QLabel#titreCarte { font-size: 15px; font-weight: bold; color: #0F2A52; }"
+        "QFrame#corps { background: #FFFFFF; }"
+        "QFrame#carte { background: white; border: 1px solid #EDF1F5; border-radius: 18px; }"
+        "QFrame#carteStats { background: qlineargradient(x1:0,y1:0,x2:1,y2:1,"
+        "stop:0 #E3F5F8, stop:1 #FFF3E0); border: none; border-radius: 18px; }"
+        "QFrame#carteNuit { background: #1B2A41; border: none; border-radius: 18px; }"
+        "QFrame#carteNuit QLabel { color: white; background: transparent; }"
+        "QLabel#titreCarte { font-size: 15px; font-weight: bold; color: #1B2A41; }"
         "QLabel#texteCarte { font-size: 13px; color: #334155; }"
         "QLabel#petit { font-size: 12px; color: #64748B; }"
         "QLabel#legende { font-size: 12px; color: #334155; }"
         "QLabel#labelChamp { font-size: 13px; color: #334155; }"
 
         // Boutons
-        "QPushButton#btnPrimaire { background: #2563EB; color: white; border: none;"
-        "border-radius: 6px; padding: 6px 14px; font-size: 13px; }"
-        "QPushButton#btnPrimaire:hover { background: #1D4ED8; }"
-        "QPushButton#btnSecondaire { background: white; color: #1E293B;"
-        "border: 1px solid #CBD5E1; border-radius: 6px; padding: 6px 12px; font-size: 13px; }"
-        "QPushButton#btnSecondaire:hover { background: #F1F5F9; }"
-        "QPushButton#btnDanger { background: white; color: #DC2626;"
-        "border: 1px solid #CBD5E1; border-radius: 6px; padding: 6px 12px; font-size: 13px; }"
-        "QPushButton#btnDanger:hover { background: #FEF2F2; }"
+        "QPushButton#btnPrimaire { background: #1FA7B8; color: white; border: none;"
+        "border-radius: 12px; padding: 9px 16px; font-size: 13px; font-weight: bold; }"
+        "QPushButton#btnPrimaire:hover { background: #178C9B; }"
+        "QPushButton#btnPrimaire:pressed { background: #11707D; }"
+        "QPushButton#btnSecondaire { background: #F5F8FA; color: #1B2A41;"
+        "border: none; border-radius: 12px; padding: 9px 13px; font-size: 13px; }"
+        "QPushButton#btnSecondaire:hover { background: #E3F5F8; }"
+        "QPushButton#btnSecondaire:pressed { background: #CDECF1; }"
+        "QPushButton#btnDanger { background: #FDEEEE; color: #D64545;"
+        "border: none; border-radius: 12px; padding: 9px 13px; font-size: 13px; }"
+        "QPushButton#btnDanger:hover { background: #FBDDDD; }"
+        "QPushButton#btnDanger:pressed { background: #F7C8C8; }"
 
         // Champs
-        "QLineEdit, QComboBox { border: 1px solid #CBD5E1; border-radius: 5px;"
-        "padding: 4px 8px; background: white; color: #1E293B; min-height: 20px; }"
-        "QLineEdit:disabled { background: #F1F5F9; color: #94A3B8; }"
+        "QLineEdit, QComboBox { border: 1px solid #E6ECF2; border-radius: 10px;"
+        "padding: 5px 10px; background: #F7FAFC; color: #1B2A41; min-height: 22px; }"
+        "QLineEdit:focus, QComboBox:focus { border: 1px solid #1FA7B8; background: white; }"
+        "QLineEdit:disabled { background: #EEF2F6; color: #94A3B8; }"
 
         // Tableau
-        "QTableWidget { border: 1px solid #E2E8F0; background: white; font-size: 13px; }"
-        "QTableWidget::item { border-bottom: 1px solid #EEF2F7; padding: 4px; }"
-        "QTableWidget::item:selected { background: #DBEAFE; color: #0F2A52; }"
-        "QHeaderView::section { background: #F1F5F9; color: #0F2A52;"
-        "font-weight: bold; padding: 6px; border: none; border-right: 1px solid #E2E8F0; }"
-        "QTableCornerButton::section { background: #F1F5F9; border: none; }"
+        "QTableWidget { border: none; background: white; font-size: 13px; color: #1B2A41; }"
+        "QTableWidget::item { border-bottom: 1px solid #F0F3F7; padding: 6px; }"
+        "QTableWidget::item:selected { background: #DCF2F5; color: #1B2A41; }"
+        "QHeaderView::section { background: white; color: #8A99AD;"
+        "font-weight: bold; padding: 8px; border: none; border-bottom: 2px solid #E3F5F8; }"
         );
 }
 
@@ -740,23 +762,23 @@ void Gutilisateur::construireLogin()
     // ---------- Style ----------
     pageLogin->setStyleSheet(
         "QFrame#pageLogin { background: qlineargradient(x1:0,y1:0,x2:1,y2:1,"
-        "stop:0 #0B3A8F, stop:1 #4A9BE8); }"
-        "QFrame#carteLogin { background: white; border-radius: 14px; }"
-        "QLabel#logoLogin { color: #1E55C8; font-size: 15px; font-weight: bold; }"
+        "stop:0 #BFE8EF, stop:1 #FBE3CF); }"
+        "QFrame#carteLogin { background: white; border-radius: 24px; }"
+        "QLabel#logoLogin { color: #117A8A; font-size: 15px; font-weight: bold; }"
         "QLabel#titreLogin { color: #1E293B; font-size: 24px; font-weight: bold; }"
         "QLabel#sousLogin { color: #64748B; font-size: 13px; }"
         "QLabel#questionLogin { color: #1E293B; font-size: 14px; font-weight: bold;"
         "background: #EFF6FF; border-radius: 8px; padding: 10px; }"
         "QLineEdit { border: 1px solid #CBD5E1; border-radius: 8px; padding: 11px;"
         "background: white; color: #1E293B; font-size: 14px; }"
-        "QLineEdit:focus { border: 1px solid #2563EB; }"
+        "QLineEdit:focus { border: 1px solid #1FA7B8; }"
         "QRadioButton, QCheckBox { color: #1E293B; font-size: 13px; }"
-        "QPushButton#btnLogin { background: #2563EB; color: white; border: none;"
-        "border-radius: 8px; padding: 12px; font-weight: bold; font-size: 14px; }"
-        "QPushButton#btnLogin:hover { background: #1D4ED8; }"
-        "QPushButton#btnLogin:disabled { background: #93C5FD; }"
+        "QPushButton#btnLogin { background: #1FA7B8; color: white; border: none;"
+        "border-radius: 12px; padding: 12px; font-weight: bold; font-size: 14px; }"
+        "QPushButton#btnLogin:hover { background: #178C9B; }"
+        "QPushButton#btnLogin:disabled { background: #A6DCE4; }"
         "QPushButton#lien { background: transparent; border: none;"
-        "color: #2563EB; font-size: 13px; padding: 4px; }"
+        "color: #117A8A; font-size: 13px; padding: 4px; }"
         "QPushButton#lien:hover { text-decoration: underline; }"
         );
 

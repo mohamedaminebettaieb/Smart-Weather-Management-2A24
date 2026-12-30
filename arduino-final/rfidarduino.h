@@ -23,6 +23,9 @@ public:
 
     static QString detecterPortArduino();
 
+    // Plan B (RFID + DHT11 sur la meme carte) : derniere temperature recue, si elle a moins de 8 s
+    static bool derniereTemperature(double &temperatureC);
+
 signals:
     void uidRecu(const QString &uid);
     void accesAccorde(const QString &uid);   // UID trouve dans la base

@@ -31,8 +31,8 @@ public:
     static QColor couleur(int i)
     {
         static const char *palette[] = {
-            "#16A34A", "#E5484D", "#2563EB", "#9333EA",
-            "#0891B2", "#DB2777", "#CA8A04", "#64748B"
+            "#1FA7B8", "#F9B934", "#5AB2F2", "#F9822F",
+            "#7FCFB6", "#A78BFA", "#F27A9B", "#94A3B8"
         };
         return QColor(palette[i % 8]);
     }
@@ -119,6 +119,23 @@ class Gutilisateur : public QMainWindow
 public:
     explicit Gutilisateur(QWidget *parent = 0);
     ~Gutilisateur();
+
+    // Informations du compte connecte (utilisees par la page d'accueil)
+    QString prenomConnecte() const
+    {
+        for (const Utilisateur &u : utilisateurs)
+            if (u.getId() == utilisateurConnecte)
+                return u.getPrenom();
+        return QString();
+    }
+
+    QString roleConnecte() const
+    {
+        for (const Utilisateur &u : utilisateurs)
+            if (u.getId() == utilisateurConnecte)
+                return u.getRole();
+        return "Administrateur (démo)";
+    }
 
 signals:
     void loginSucceeded();   // émis quand la connexion réussit

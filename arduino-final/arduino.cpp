@@ -1,4 +1,6 @@
 #include "arduino.h"
+#include "portsarduino.h"
+#include "rfidarduino.h"
 
 #include <QSerialPort>
 #include <QSerialPortInfo>
@@ -32,14 +34,33 @@ void Arduino::requestTemperature()
         return;
     }
 
+    // Plan B : RFID + capteur sur la meme carte. Le port est deja ouvert par RfidArduino,
+    // on reprend donc la derniere temperature qu'il a recue.
+    if (PortsArduino::temperatureSurPortRfid()) {
+        double t = 0.0;
+        if (RfidArduino::derniereTemperature(t) && t >= 0.0 && t <= 50.0) {
+            QTimer::singleShot(0, this, [this, t]() { emit temperatureReceived(t); });
+        } else {
+            emit readFailed(QStringLiteral("Aucune température récente reçue : vérifiez le capteur DHT11."));
+        }
+        return;
+    }
+
     const QList<QSerialPortInfo> ports = QSerialPortInfo::availablePorts();
     if (ports.isEmpty()) {
         emit readFailed(QStringLiteral("Arduino non connecté : aucun port série détecté."));
         return;
     }
 
-    QString arduinoPort;
+    // Port de la carte temperature identifie au demarrage (PortsArduino)
+    QString arduinoPort = PortsArduino::portTemperature();
+    if (arduinoPort.isEmpty() && PortsArduino::dejaDetecte()) {
+        emit readFailed(QStringLiteral("Carte température non détectée : vérifiez le câble USB du capteur DHT11."));
+        return;
+    }
     for (const QSerialPortInfo &info : ports) {
+        if (!arduinoPort.isEmpty())
+            break;
         const QString identity = (info.portName() + QLatin1Char(' ')
                                   + info.description() + QLatin1Char(' ')
                                   + info.manufacturer()).toLower();
